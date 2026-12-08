@@ -372,16 +372,25 @@ export default function ProceduralAuditPage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       {r.isCathProcedure ? (
-                        <button
-                          onClick={() => {
-                            setSelectedProc(r.cathData)
-                            setSelectedProcPatient(patients.find(p => p.id === r.patientId) || null)
-                            setIsProcModalOpen(true)
-                          }}
-                          className="btn-outline btn-sm text-[11px] py-1 px-2.5 text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
-                        >
-                          Edit Cath Log <ChevronRight className="w-3 h-3 ml-1 inline" />
-                        </button>
+                        <div className="inline-flex items-center gap-1.5 justify-end">
+                          <Link
+                            href={`/cathlab?patientId=${r.patientId}&procedureId=${r.id}`}
+                            className="btn-outline btn-sm text-[11px] py-1 px-2.5 text-rose-300 border-rose-500/30 hover:bg-rose-500/15 inline-flex items-center gap-1"
+                            title="Open 3D Virtual Cathlab simulation"
+                          >
+                            <Heart className="w-3 h-3" /> 3D Sim
+                          </Link>
+                          <button
+                            onClick={() => {
+                              setSelectedProc(r.cathData)
+                              setSelectedProcPatient(patients.find(p => p.id === r.patientId) || null)
+                              setIsProcModalOpen(true)
+                            }}
+                            className="btn-outline btn-sm text-[11px] py-1 px-2.5 text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
+                          >
+                            Edit Cath Log <ChevronRight className="w-3 h-3 ml-1 inline" />
+                          </button>
+                        </div>
                       ) : (
                         <Link href={`/patients/${r.patientId}`}>
                           <button className="btn-outline btn-sm text-[11px] py-1 px-2.5">

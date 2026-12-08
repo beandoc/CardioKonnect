@@ -13,6 +13,7 @@
   "dependencies": {
     "@hookform/resolvers": "^3.6.0",
     "@tanstack/react-table": "^8.19.3",
+    "@types/three": "^0.187.0",
     "clsx": "^2.1.1",
     "date-fns": "^3.6.0",
     "firebase": "^10.12.2",
@@ -25,6 +26,7 @@
     "recharts": "^2.12.7",
     "sonner": "^1.5.0",
     "tailwind-merge": "^2.4.0",
+    "three": "^0.187.0",
     "xlsx": "^0.18.5",
     "zod": "^3.23.8"
   },

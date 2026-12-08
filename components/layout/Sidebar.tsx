@@ -29,6 +29,7 @@ const NAV = [
     section: 'Clinical Audits',
     items: [
       { href: '/procedures',         label: 'Procedural Audit',   icon: ClipboardList },
+      { href: '/cathlab',            label: 'Virtual Cathlab 3D', icon: Heart },
       { href: '/complication-audit', label: 'Complication Audit', icon: ShieldAlert },
     ],
   },

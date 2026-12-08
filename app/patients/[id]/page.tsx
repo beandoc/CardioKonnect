@@ -1788,17 +1788,25 @@ export default function PatientDetailPage() {
                           </p>
                         </div>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setEditingProcedure(proc)
-                          setIsCathModalOpen(true)
-                        }}
-                        className="text-xs border-white/15 text-gray-300 hover:text-white self-start sm:self-auto"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" /> Edit Procedure
-                      </Button>
+                      <div className="flex items-center gap-2 self-start sm:self-auto">
+                        <Link
+                          href={`/cathlab?patientId=${id}&procedureId=${proc.id}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/20 text-rose-200 border border-rose-500/35 hover:bg-rose-500/30 transition-colors"
+                        >
+                          <Heart className="w-3.5 h-3.5" /> 3D Virtual Cathlab
+                        </Link>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setEditingProcedure(proc)
+                            setIsCathModalOpen(true)
+                          }}
+                          className="text-xs border-white/15 text-gray-300 hover:text-white"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" /> Edit Procedure
+                        </Button>
+                      </div>
                     </div>
 
                     {/* Metadata Badges */}
