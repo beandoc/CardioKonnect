@@ -1,8 +1,11 @@
 'use client'
-import { useState, useMemo } from 'react'
-import { ClipboardList, Search, PlusCircle, CheckCircle, Eye, EyeOff } from 'lucide-react'
+import { useState, useMemo, useEffect } from 'react'
+import { ClipboardList, Search, CheckCircle, Eye, EyeOff } from 'lucide-react'
 import Button from '@/components/ui/Button'
 import { cn } from '@/lib/utils'
+import { useAppUser } from '@/context/AppUserContext'
+import { getAuditLogs, getSiteSettings, saveSiteSettings } from '@/lib/firestore'
+import { toast } from 'sonner'
 
 interface LogType {
   id: string
@@ -13,15 +16,44 @@ interface LogType {
 }
 
 const INITIAL_LOG_TYPES: LogType[] = [
-  { id: '8', code: 'Auth_Login', description: 'User Login', status: 'Active', usage: '98 logs' },
-  { id: '10', code: 'Auth_Login_Role', description: 'Role assigned to User on Login for session', status: 'Active', usage: '98 logs' },
-  { id: '9', code: 'Auth_Logout', description: 'User Logout', status: 'Active', usage: '85 logs' }
+  { id: '1', code: 'CREATE', description: 'Record Created (Patient, Visit, Procedure, Outcome, Appointment)', status: 'Active', usage: '0 logs' },
+  { id: '2', code: 'UPDATE', description: 'Record Updated (Patient, Visit, Procedure, Appointment)', status: 'Active', usage: '0 logs' },
+  { id: '3', code: 'DELETE', description: 'Record Deleted (Patient, Visit, Procedure, Outcome, Appointment)', status: 'Active', usage: '0 logs' },
+  { id: '4', code: 'VIEW', description: 'Clinical Chart Viewed', status: 'Active', usage: '0 logs' },
+  { id: '5', code: 'EXPORT', description: 'Cohort / Report Data Exported', status: 'Active', usage: '0 logs' },
+  { id: '6', code: 'IMPORT', description: 'Batch Registry Import', status: 'Active', usage: '0 logs' },
+  { id: '7', code: 'LOGIN', description: 'User Session Login', status: 'Active', usage: '0 logs' },
+  { id: '8', code: 'LOGOUT', description: 'User Session Logout', status: 'Active', usage: '0 logs' },
 ]
 
 export default function EventLogCategoriesPage() {
+  const { currentUser } = useAppUser()
   const [types, setTypes] = useState<LogType[]>(INITIAL_LOG_TYPES)
   const [search, setSearch] = useState('')
   const [showInactive, setShowInactive] = useState(false)
+
+  useEffect(() => {
+    if (!currentUser) return
+    let active = true
+    Promise.all([getAuditLogs(500), getSiteSettings()])
+      .then(([auditDocs, settings]) => {
+        if (!active) return
+        const counts = new Map<string, number>()
+        auditDocs.forEach(a => counts.set(a.action, (counts.get(a.action) || 0) + 1))
+        const base: LogType[] =
+          settings?.logCategories && Array.isArray(settings.logCategories) && settings.logCategories.length > 0
+            ? settings.logCategories
+            : INITIAL_LOG_TYPES
+        setTypes(
+          base.map(t => ({
+            ...t,
+            usage: `${counts.get(t.code) || 0} logs`,
+          }))
+        )
+      })
+      .catch(err => console.warn('Failed to load log categories:', err))
+    return () => { active = false }
+  }, [currentUser])
 
   const filtered = useMemo(() => {
     return types.filter(t => {
@@ -32,12 +64,20 @@ export default function EventLogCategoriesPage() {
     })
   }, [types, search, showInactive])
 
-  const toggleStatus = (id: string) => {
-    setTypes(prev => prev.map(t => t.id === id ? { ...t, status: t.status === 'Active' ? 'Inactive' : 'Active' } : t))
+  const toggleStatus = async (id: string) => {
+    const next = types.map(t => t.id === id ? { ...t, status: t.status === 'Active' ? 'Inactive' as const : 'Active' as const } : t)
+    setTypes(next)
+    try {
+      await saveSiteSettings({ logCategories: next })
+      toast.success('Log category status saved to Firestore')
+    } catch {
+      toast.error('Failed to persist log category status')
+    }
   }
 
   const activeCount = types.filter(t => t.status === 'Active').length
   const inactiveCount = types.filter(t => t.status === 'Inactive').length
+  const inUseCount = types.filter(t => parseInt(t.usage, 10) > 0).length
 
   return (
     <div className="space-y-5 animate-fade-in text-gray-300">
@@ -57,7 +97,7 @@ export default function EventLogCategoriesPage() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="kpi-card blue">
           <p className="text-[10px] uppercase tracking-wider text-gray-400">Total Types</p>
-          <p className="text-2xl font-bold text-white mt-1">10</p>
+          <p className="text-2xl font-bold text-white mt-1">{types.length}</p>
         </div>
         <div className="kpi-card emerald">
           <p className="text-[10px] uppercase tracking-wider text-gray-400">Active</p>
@@ -69,7 +109,7 @@ export default function EventLogCategoriesPage() {
         </div>
         <div className="kpi-card violet">
           <p className="text-[10px] uppercase tracking-wider text-gray-400">In Use</p>
-          <p className="text-2xl font-bold text-white mt-1">6</p>
+          <p className="text-2xl font-bold text-white mt-1">{inUseCount}</p>
         </div>
       </div>
 

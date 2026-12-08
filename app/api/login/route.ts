@@ -82,7 +82,31 @@ const DEO_USERNAMES = ['deo', 'dataentry']
 const DEO_PASSWORDS = [normalize('deo1234'), normalize('deo')]
 const DEO_USER_ID = 'DR_ARSHDEEP'
 
+// Simple in-memory rate limiter per IP (with TTL eviction)
+const loginAttempts = new Map<string, { count: number; resetAt: number }>()
+const LOGIN_WINDOW_MS = 60_000
+const MAX_ATTEMPTS_PER_WINDOW = 25
+
+function checkRateLimit(ip: string): boolean {
+  const now = Date.now()
+  for (const [key, entry] of Array.from(loginAttempts.entries())) {
+    if (entry.resetAt <= now) loginAttempts.delete(key)
+  }
+  const existing = loginAttempts.get(ip)
+  if (!existing || existing.resetAt <= now) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS })
+    return true
+  }
+  existing.count += 1
+  return existing.count <= MAX_ATTEMPTS_PER_WINDOW
+}
+
 export async function POST(req: NextRequest) {
+  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local'
+  if (!checkRateLimit(ip)) {
+    return NextResponse.json({ error: 'Too many login attempts. Please wait a minute.' }, { status: 429 })
+  }
+
   let rawUsername = ''
   let rawPassword = ''
   try {
@@ -109,30 +133,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ userId: DEO_USER_ID, portal: 'deo' })
   }
 
-  // 2. Check if password uniquely matches one of the doctors (e.g. "DR A Jayachandra" or "Dr Rajeev chauhan")
-  const matchedByPassword = CREDENTIAL_MAPPINGS.find(c =>
-    c.acceptedPasswords.includes(normPassword)
-  )
-
-  // 3. Check if username matches a doctor in the user list
-  const matchedByUsername = USER_LIST.find(u =>
-    u.email.toLowerCase() === usernameLower ||
-    normalize(u.email) === normUsername ||
-    u.loginUsernames.some(n => n.toLowerCase() === usernameLower || normalize(n) === normUsername)
-  )
-
-  // Case A: The password directly identifies the registry/doctor
-  if (matchedByPassword) {
-    // If username is also supplied and directly matches another user who also accepts this password,
-    // ensure consistency. Otherwise, the unique registry password grants entry to that doctor's portal.
-    return NextResponse.json({
-      userId: matchedByPassword.userId,
-      portal: matchedByPassword.portal,
-    })
-  }
-
-  // Case B: Username supplied and password matches that user's credential mapping
-  if (matchedByUsername) {
+  // 2. If username is provided, it MUST match a valid user and that user's password
+  if (normUsername) {
+    const matchedByUsername = USER_LIST.find(u =>
+      u.email.toLowerCase() === usernameLower ||
+      normalize(u.email) === normUsername ||
+      u.loginUsernames.some(n => n.toLowerCase() === usernameLower || normalize(n) === normUsername)
+    )
+    if (!matchedByUsername) {
+      return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 })
+    }
     const config = CREDENTIAL_MAPPINGS.find(c => c.userId === matchedByUsername.id)
     if (config && config.acceptedPasswords.includes(normPassword)) {
       return NextResponse.json({
@@ -140,6 +150,18 @@ export async function POST(req: NextRequest) {
         portal: matchedByUsername.role === 'DEO' ? 'deo' : 'doctor',
       })
     }
+    return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 })
+  }
+
+  // 3. Username omitted: only allow unique registry password lookup
+  const matchedByPassword = CREDENTIAL_MAPPINGS.find(c =>
+    c.acceptedPasswords.includes(normPassword)
+  )
+  if (matchedByPassword) {
+    return NextResponse.json({
+      userId: matchedByPassword.userId,
+      portal: matchedByPassword.portal,
+    })
   }
 
   return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 })

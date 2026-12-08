@@ -129,7 +129,11 @@ export default function AnalyticsDashboardPage() {
   }, [isKanpur, currentUser?.siteId])
 
   const doctorName = currentUser?.name || (suite === 'cathlab' ? 'Dr. Rajeev Chauhan' : 'Dr. A. Jayachandra')
-  const facilityName = suite === 'cathlab' ? 'Kanpur Cardiac Apex Hospital' : 'AICTS Pune'
+  const facilityName = currentUser?.siteId === 'KANPUR_APEX'
+    ? 'Kanpur Cardiac Apex Hospital'
+    : currentUser?.siteId === 'AICTS_PUNE'
+      ? 'AICTS Pune'
+      : (suite === 'cathlab' ? 'Kanpur Cardiac Apex Hospital' : 'AICTS Pune')
   const registryLabel = suite === 'cathlab' ? 'Cath Lab & Interventional Registry' : 'Heart Failure Registry'
 
   const load = useCallback(() => {
@@ -158,7 +162,9 @@ export default function AnalyticsDashboardPage() {
     const uniquePatients = new Set(procedures.map(p => p.patientId)).size
 
     // 1. PCI Success Rate (TIMI 3 + residual stenosis <20% + no in-lab MACE)
-    const pciProcedures = procedures.filter(p => p.procedureType !== 'Diagnostic Coronary Angiography')
+    const pciProcedures = procedures.filter(
+      p => p.procedureType !== 'Diagnostic Coronary Angiography' && p.procedureType !== 'Coronary Angiography (Diagnostic)'
+    )
     const allTreatedLesions = pciProcedures.flatMap(p => (p.lesions || []).filter(l => l.treatmentStrategy !== 'Medical Therapy'))
     const successfulLesions = pciProcedures.flatMap(p => {
       const hasMace = !!(
@@ -168,11 +174,9 @@ export default function AnalyticsDashboardPage() {
         complicationFlags(p).periproceduralMi
       )
       if (hasMace) return []
-      return (p.lesions || []).filter(l => {
-        const postTimi = l.postTimiFlow ?? 3
-        const postSten = l.postStenosisPct ?? 0
-        return postTimi === 3 && postSten < 20
-      })
+      return (p.lesions || []).filter(l =>
+        l.treated && l.postTimiFlow === 3 && l.postStenosisPct !== undefined && l.postStenosisPct < 20
+      )
     })
     const pciSuccessRate = allTreatedLesions.length > 0 ? Math.round((successfulLesions.length / allTreatedLesions.length) * 100) : null
 
@@ -218,23 +222,61 @@ export default function AnalyticsDashboardPage() {
       })
     })
 
-    // 8. Stents & Hardware
+    // 8. Stents & Hardware (read from both procedure.devices and lesion.devices)
     let totalStents = 0
     let stentDiameterSum = 0
+    let stentDiameterCount = 0
     let stentLengthSum = 0
+    let stentLengthCount = 0
     procedures.forEach(p => {
-      (p.lesions || []).forEach(l => {
-        (l.devices || []).forEach(d => {
-          if (d.deviceType?.toLowerCase().includes('stent') || d.deviceType?.toLowerCase().includes('des')) {
+      const procDevs = p.devices || []
+      procDevs.forEach((d: any) => {
+        const t = String(d.type || d.deviceType || '').toLowerCase()
+        if (t === 'des' || t === 'bms' || t.includes('stent')) {
+          totalStents++
+          if (d.diameterMm) { stentDiameterSum += d.diameterMm; stentDiameterCount++ }
+          if (d.lengthMm) { stentLengthSum += d.lengthMm; stentLengthCount++ }
+        }
+      })
+      ;(p.lesions || []).forEach(l => {
+        ;(l.devices || []).forEach((d: any) => {
+          const t = String(d.deviceType || d.type || '').toLowerCase()
+          if (t === 'des' || t === 'bms' || t.includes('stent')) {
             totalStents++
-            if (d.diameterMm) stentDiameterSum += d.diameterMm
-            if (d.lengthMm) stentLengthSum += d.lengthMm
+            if (d.diameterMm) { stentDiameterSum += d.diameterMm; stentDiameterCount++ }
+            if (d.lengthMm) { stentLengthSum += d.lengthMm; stentLengthCount++ }
           }
         })
       })
     })
-    const avgStentDiameter = totalStents > 0 ? (stentDiameterSum / totalStents).toFixed(2) : null
-    const avgStentLength = totalStents > 0 ? (stentLengthSum / totalStents).toFixed(1) : null
+    const avgStentDiameter = stentDiameterCount > 0 ? (stentDiameterSum / stentDiameterCount).toFixed(2) : null
+    const avgStentLength = stentLengthCount > 0 ? (stentLengthSum / stentLengthCount).toFixed(1) : null
+
+    // Live safety, anatomy, imaging, and complication metrics
+    const allLesions = procedures.flatMap(p => p.lesions || [])
+    const preStenVals = allLesions.map(l => l.preStenosisPct).filter((v): v is number => typeof v === 'number')
+    const postStenVals = allTreatedLesions.map(l => l.postStenosisPct).filter((v): v is number => typeof v === 'number')
+    const meanPreStenosis = preStenVals.length > 0 ? Math.round(preStenVals.reduce((a, b) => a + b, 0) / preStenVals.length) : null
+    const meanPostStenosis = postStenVals.length > 0 ? Math.round(postStenVals.reduce((a, b) => a + b, 0) / postStenVals.length) : null
+    const timi3Evaluated = allTreatedLesions.filter(l => l.postTimiFlow !== undefined)
+    const timi3Pct = timi3Evaluated.length > 0
+      ? Math.round((timi3Evaluated.filter(l => l.postTimiFlow === 3).length / timi3Evaluated.length) * 100)
+      : null
+    const severeCalcCount = allLesions.filter(l => l.calcification === 'Severe').length
+    const bifurcationCount = allLesions.filter(l => l.bifurcation).length
+
+    const usgAccessCount = procedures.filter(p => p.ultrasoundGuidedAccess).length
+    const radialCrossoverCount = procedures.filter(p => p.radialCrossover).length
+    const ivusCount = procedures.filter(p => (p.lesions || []).some(l => l.intravascularImaging === 'IVUS' || l.intravascularImaging === 'Both')).length
+    const octCount = procedures.filter(p => (p.lesions || []).some(l => l.intravascularImaging === 'OCT' || l.intravascularImaging === 'Both')).length
+    const physiologyCount = procedures.filter(p => (p.lesions || []).some(l => l.physiology && l.physiology !== 'None')).length
+    const thrombectomyCount = procedures.filter(p => p.thrombectomyDone).length
+    const highContrastCount = procedures.filter(p => (p.contrastVolumeMl ?? 0) > 250).length
+    const prolongedFluoroCount = procedures.filter(p => (p.fluoroscopyTimeMinutes ?? 0) > 30).length
+    const dapVals = procedures.map(p => p.dapGyCm2).filter((v): v is number => typeof v === 'number' && v > 0)
+    const airKermaVals = procedures.map(p => p.airKermaMGy).filter((v): v is number => typeof v === 'number' && v > 0)
+    const avgDap = dapVals.length > 0 ? (dapVals.reduce((a, b) => a + b, 0) / dapVals.length).toFixed(1) : null
+    const avgAirKerma = airKermaVals.length > 0 ? Math.round(airKermaVals.reduce((a, b) => a + b, 0) / airKermaVals.length) : null
 
     // Specific complications
     const dissectionCount = procedures.filter(p => complicationFlags(p).coronaryDissection).length
@@ -243,11 +285,30 @@ export default function AnalyticsDashboardPage() {
     const inLabDeathCount = procedures.filter(p => complicationFlags(p).inLabDeath).length
     const bleedCount = procedures.filter(p => complicationFlags(p).majorBleed).length
     const cabgCount = procedures.filter(p => complicationFlags(p).emergencyCabg).length
+    const strokeCount = procedures.filter(p => complicationFlags(p).strokeOrTia).length
+    const pseudoaneurysmCount = procedures.filter(p => complicationFlags(p).accessSiteVascular).length
 
     return {
       totalProcs,
       uniquePatients,
       pciSuccessRate,
+      radialCrossoverCount,
+      usgAccessCount,
+      meanPreStenosis,
+      meanPostStenosis,
+      timi3Pct,
+      severeCalcCount,
+      bifurcationCount,
+      ivusCount,
+      octCount,
+      physiologyCount,
+      thrombectomyCount,
+      highContrastCount,
+      prolongedFluoroCount,
+      avgDap,
+      avgAirKerma,
+      strokeCount,
+      pseudoaneurysmCount,
       successfulLesionsCount: successfulLesions.length,
       allTreatedLesionsCount: allTreatedLesions.length,
       radialCount,
@@ -558,11 +619,15 @@ export default function AnalyticsDashboardPage() {
                       <div className="p-3 rounded-xl bg-slate-900/60 border border-white/5 space-y-1.5 text-xs">
                         <div className="flex justify-between">
                           <span className="text-gray-400">Radial Crossover Rate:</span>
-                          <span className="text-white font-mono font-medium">0%</span>
+                          <span className="text-white font-mono font-medium">
+                            {cathStats.radialCount > 0 ? `${Math.round((cathStats.radialCrossoverCount / cathStats.radialCount) * 100)}%` : '—'}
+                          </span>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-gray-400">Ultrasound-Guided Punctures:</span>
-                          <span className="text-emerald-400 font-mono font-medium">100%</span>
+                          <span className="text-emerald-400 font-mono font-medium">
+                            {cathStats.totalProcs > 0 ? `${Math.round((cathStats.usgAccessCount / cathStats.totalProcs) * 100)}%` : '—'}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -599,12 +664,30 @@ export default function AnalyticsDashboardPage() {
                               <td className="py-2.5 px-3 font-medium text-white">{proc.clinicalIndication}</td>
                               <td className="py-2.5 px-3 text-emerald-300">{proc.accessSite}</td>
                               <td className="py-2.5 px-3">
-                                {(proc.lesions || []).map(l => `${l.vessel} (${l.postStenosisPct}%)`).join(', ') || 'Diagnostic'}
+                                {(proc.lesions || []).map(l => `${l.vessel} (${l.postStenosisPct ?? l.preStenosisPct ?? '—'}%)`).join(', ') || 'Diagnostic'}
                               </td>
                               <td className="py-2.5 px-3">
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                  TIMI 3 Success
-                                </span>
+                                {(() => {
+                                  const treated = (proc.lesions || []).filter(l => l.treated)
+                                  const isDiag = proc.procedureType === 'Diagnostic Coronary Angiography' || proc.procedureType === 'Coronary Angiography (Diagnostic)' || treated.length === 0
+                                  if (isDiag) {
+                                    return (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                                        Diagnostic
+                                      </span>
+                                    )
+                                  }
+                                  const allTimi3 = treated.every(l => l.postTimiFlow === 3)
+                                  return (
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                      allTimi3
+                                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                        : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                                    }`}>
+                                      {allTimi3 ? 'TIMI 3 Success' : 'PCI Completed'}
+                                    </span>
+                                  )
+                                })()}
                               </td>
                             </tr>
                           ))}
@@ -634,11 +717,11 @@ export default function AnalyticsDashboardPage() {
 
                     <div className="space-y-3">
                       <p className="font-semibold text-white">Lesion Complexity & Post-PCI Flow</p>
-                      <StatRow label="Pre-Procedure Mean Stenosis" value="88%" subtitle="Severe obstructive CAD" />
-                      <StatRow label="Post-PCI Mean Residual Stenosis" value="0%" subtitle="Ideal acute angiographic result" color="text-emerald-400" />
-                      <StatRow label="TIMI 3 Normal Perfusion Achieved" value="100%" color="text-emerald-400" />
-                      <StatRow label="Severe Calcification (IVL / Rota)" value="0 cases" />
-                      <StatRow label="Bifurcation Lesions (2-stent)" value="1 case" />
+                      <StatRow label="Pre-Procedure Mean Stenosis" value={cathStats.meanPreStenosis !== null ? `${cathStats.meanPreStenosis}%` : '—'} subtitle="Across documented lesions" />
+                      <StatRow label="Post-PCI Mean Residual Stenosis" value={cathStats.meanPostStenosis !== null ? `${cathStats.meanPostStenosis}%` : '—'} subtitle="Treated lesions" color="text-emerald-400" />
+                      <StatRow label="TIMI 3 Normal Perfusion Achieved" value={cathStats.timi3Pct !== null ? `${cathStats.timi3Pct}%` : '—'} color="text-emerald-400" />
+                      <StatRow label="Severe Calcification (IVL / Rota)" value={`${cathStats.severeCalcCount} lesions`} />
+                      <StatRow label="Bifurcation Lesions" value={`${cathStats.bifurcationCount} lesions`} />
                     </div>
                   </div>
                 </div>
@@ -655,18 +738,16 @@ export default function AnalyticsDashboardPage() {
                     <div className="space-y-3">
                       <p className="font-semibold text-white">Stent Dimensions & Counts</p>
                       <StatRow label="Total Drug-Eluting Stents (DES) Implanted" value={`${cathStats.totalStents} stents`} color="text-violet-400" />
-                      <StatRow label="Mean Stent Diameter" value={cathStats.avgStentDiameter ? `${cathStats.avgStentDiameter} mm` : '3.00 mm'} />
-                      <StatRow label="Mean Stent Length" value={cathStats.avgStentLength ? `${cathStats.avgStentLength} mm` : '28.0 mm'} />
-                      <StatRow label="Direct Stenting Rate" value="33%" />
-                      <StatRow label="Post-Dilatation Optimization Rate" value="100%" color="text-emerald-400" />
+                      <StatRow label="Mean Stent Diameter" value={cathStats.avgStentDiameter ? `${cathStats.avgStentDiameter} mm` : '—'} />
+                      <StatRow label="Mean Stent Length" value={cathStats.avgStentLength ? `${cathStats.avgStentLength} mm` : '—'} />
                     </div>
 
                     <div className="space-y-3">
                       <p className="font-semibold text-white">Intracoronary Imaging & Physiology</p>
-                      <StatRow label="IVUS (Intravascular Ultrasound)" value="40%" subtitle="Image-guided stent optimization" color="text-blue-400" />
-                      <StatRow label="OCT (Optical Coherence Tomography)" value="10%" />
-                      <StatRow label="Physiology (FFR / iFR / QFR)" value="20%" subtitle="Hemodynamic ischemia guidance" />
-                      <StatRow label="Aspiration Thrombectomy" value="0%" />
+                      <StatRow label="IVUS (Intravascular Ultrasound)" value={cathStats.totalProcs > 0 ? `${Math.round((cathStats.ivusCount / cathStats.totalProcs) * 100)}%` : '—'} subtitle={`${cathStats.ivusCount} cases`} color="text-blue-400" />
+                      <StatRow label="OCT (Optical Coherence Tomography)" value={cathStats.totalProcs > 0 ? `${Math.round((cathStats.octCount / cathStats.totalProcs) * 100)}%` : '—'} subtitle={`${cathStats.octCount} cases`} />
+                      <StatRow label="Physiology (FFR / iFR / QFR)" value={cathStats.totalProcs > 0 ? `${Math.round((cathStats.physiologyCount / cathStats.totalProcs) * 100)}%` : '—'} subtitle={`${cathStats.physiologyCount} cases`} />
+                      <StatRow label="Aspiration Thrombectomy" value={cathStats.totalProcs > 0 ? `${Math.round((cathStats.thrombectomyCount / cathStats.totalProcs) * 100)}%` : '—'} subtitle={`${cathStats.thrombectomyCount} cases`} />
                     </div>
                   </div>
                 </div>
@@ -682,18 +763,16 @@ export default function AnalyticsDashboardPage() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                     <div className="space-y-3">
                       <p className="font-semibold text-white">Nephrotoxicity Surveillance (CIN)</p>
-                      <StatRow label="Mean Contrast Volume" value={cathStats.avgContrast ? `${cathStats.avgContrast} mL` : '135 mL'} color="text-amber-300" />
-                      <StatRow label="High Contrast Load (>250 mL)" value="0 cases" color="text-emerald-400" />
-                      <StatRow label="Contrast Agent Type" value="Low-Osmolar Non-Ionic" />
-                      <StatRow label="Pre-Hydration Protocol Adherence" value="100%" color="text-emerald-400" />
+                      <StatRow label="Mean Contrast Volume" value={cathStats.avgContrast ? `${cathStats.avgContrast} mL` : '—'} color="text-amber-300" />
+                      <StatRow label="High Contrast Load (>250 mL)" value={`${cathStats.highContrastCount} cases`} color={cathStats.highContrastCount > 0 ? 'text-rose-400' : 'text-emerald-400'} />
                     </div>
 
                     <div className="space-y-3">
                       <p className="font-semibold text-white">Radiation Protection (ALARA Standards)</p>
-                      <StatRow label="Mean Fluoroscopy Time" value={cathStats.avgFluoro ? `${cathStats.avgFluoro} min` : '12.4 min'} color="text-emerald-400" />
-                      <StatRow label="Prolonged Fluoro (>30 min)" value="0 cases" color="text-emerald-400" />
-                      <StatRow label="Mean Dose Area Product (DAP)" value="38.5 Gy·cm²" />
-                      <StatRow label="Cumulative Air Kerma" value="720 mGy" />
+                      <StatRow label="Mean Fluoroscopy Time" value={cathStats.avgFluoro ? `${cathStats.avgFluoro} min` : '—'} color="text-emerald-400" />
+                      <StatRow label="Prolonged Fluoro (>30 min)" value={`${cathStats.prolongedFluoroCount} cases`} color={cathStats.prolongedFluoroCount > 0 ? 'text-amber-400' : 'text-emerald-400'} />
+                      <StatRow label="Mean Dose Area Product (DAP)" value={cathStats.avgDap ? `${cathStats.avgDap} Gy·cm²` : '—'} />
+                      <StatRow label="Cumulative Air Kerma" value={cathStats.avgAirKerma ? `${cathStats.avgAirKerma} mGy` : '—'} />
                     </div>
                   </div>
                 </div>
@@ -709,18 +788,18 @@ export default function AnalyticsDashboardPage() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                     <div className="space-y-3">
                       <p className="font-semibold text-white">Major Adverse Cardiac Events (MACE)</p>
-                      <StatRow label="In-Lab / In-Hospital Mortality" value={`${cathStats.inLabDeathCount} (0.0%)`} color="text-emerald-400" />
-                      <StatRow label="Acute Stent Thrombosis" value={`${cathStats.thrombosisCount} (0.0%)`} color="text-emerald-400" />
-                      <StatRow label="Emergency CABG Bailout" value={`${cathStats.cabgCount} (0.0%)`} color="text-emerald-400" />
-                      <StatRow label="Periprocedural Stroke" value="0 (0.0%)" color="text-emerald-400" />
+                      <StatRow label="In-Lab / In-Hospital Mortality" value={`${cathStats.inLabDeathCount} (${cathStats.totalProcs > 0 ? ((cathStats.inLabDeathCount / cathStats.totalProcs) * 100).toFixed(1) : '0.0'}%)`} color={cathStats.inLabDeathCount > 0 ? 'text-rose-400' : 'text-emerald-400'} />
+                      <StatRow label="Acute Stent Thrombosis" value={`${cathStats.thrombosisCount} (${cathStats.totalProcs > 0 ? ((cathStats.thrombosisCount / cathStats.totalProcs) * 100).toFixed(1) : '0.0'}%)`} color={cathStats.thrombosisCount > 0 ? 'text-rose-400' : 'text-emerald-400'} />
+                      <StatRow label="Emergency CABG Bailout" value={`${cathStats.cabgCount} (${cathStats.totalProcs > 0 ? ((cathStats.cabgCount / cathStats.totalProcs) * 100).toFixed(1) : '0.0'}%)`} color={cathStats.cabgCount > 0 ? 'text-rose-400' : 'text-emerald-400'} />
+                      <StatRow label="Periprocedural Stroke" value={`${cathStats.strokeCount} (${cathStats.totalProcs > 0 ? ((cathStats.strokeCount / cathStats.totalProcs) * 100).toFixed(1) : '0.0'}%)`} color={cathStats.strokeCount > 0 ? 'text-rose-400' : 'text-emerald-400'} />
                     </div>
 
                     <div className="space-y-3">
                       <p className="font-semibold text-white">Coronary & Vascular Complications</p>
-                      <StatRow label="Coronary Perforation (Ellis III)" value={`${cathStats.perforationCount} (0.0%)`} color="text-emerald-400" />
-                      <StatRow label="Flow-Limiting Dissection" value={`${cathStats.dissectionCount} (0.0%)`} color="text-emerald-400" />
-                      <StatRow label="Major Access Site Bleed (BARC 3+)" value={`${cathStats.bleedCount} (0.0%)`} color="text-emerald-400" />
-                      <StatRow label="Pseudoaneurysm / AV Fistula" value="0 (0.0%)" color="text-emerald-400" />
+                      <StatRow label="Coronary Perforation (Ellis III)" value={`${cathStats.perforationCount} (${cathStats.totalProcs > 0 ? ((cathStats.perforationCount / cathStats.totalProcs) * 100).toFixed(1) : '0.0'}%)`} color={cathStats.perforationCount > 0 ? 'text-rose-400' : 'text-emerald-400'} />
+                      <StatRow label="Flow-Limiting Dissection" value={`${cathStats.dissectionCount} (${cathStats.totalProcs > 0 ? ((cathStats.dissectionCount / cathStats.totalProcs) * 100).toFixed(1) : '0.0'}%)`} color={cathStats.dissectionCount > 0 ? 'text-rose-400' : 'text-emerald-400'} />
+                      <StatRow label="Major Access Site Bleed (BARC 3+)" value={`${cathStats.bleedCount} (${cathStats.totalProcs > 0 ? ((cathStats.bleedCount / cathStats.totalProcs) * 100).toFixed(1) : '0.0'}%)`} color={cathStats.bleedCount > 0 ? 'text-rose-400' : 'text-emerald-400'} />
+                      <StatRow label="Pseudoaneurysm / AV Fistula" value={`${cathStats.pseudoaneurysmCount} (${cathStats.totalProcs > 0 ? ((cathStats.pseudoaneurysmCount / cathStats.totalProcs) * 100).toFixed(1) : '0.0'}%)`} color={cathStats.pseudoaneurysmCount > 0 ? 'text-rose-400' : 'text-emerald-400'} />
                     </div>
                   </div>
                 </div>
@@ -747,7 +826,7 @@ export default function AnalyticsDashboardPage() {
                   <StatRow label="Unique Enrolled Patients" value={dash(cathStats.uniquePatients)} />
                   <StatRow label="PCI Interventions" value={dash(cathStats.allTreatedLesionsCount)} />
                   <StatRow label="Stents Deployed" value={dash(cathStats.totalStents)} />
-                  <StatRow label="Hospital Site" value="Apex Kanpur" />
+                  <StatRow label="Hospital Site" value={facilityName} />
                 </div>
               </div>
 

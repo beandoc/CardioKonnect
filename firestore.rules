@@ -137,6 +137,72 @@ service cloud.firestore {
       allow write: if hasProfile() && profile().role in ['SuperAdmin', 'RegistryOwner'];
     }
 
+    // ── Appointments ──────────────────────────────────────────────────────────
+    // Assumed Data Model (lib/firestore.ts: AppointmentDoc):
+    //   - appointmentId: string (required, immutable, 1..64 chars)
+    //   - patientId: string (required, immutable, 1..128 chars)
+    //   - patientName: string (required, 1..200 chars)
+    //   - mrn: string (required, <= 64 chars)
+    //   - dateAndTime: string (required, 1..64 chars)
+    //   - type: string (required, <= 128 chars)
+    //   - registry: string (required, <= 128 chars)
+    //   - facility: string (required, <= 128 chars)
+    //   - doctor: string (required, <= 128 chars)
+    //   - status: string (required, enum: Today | Upcoming | Completed | Pending Acknowledgement | Cancelled)
+    //   - notes: string (optional, <= 2000 chars)
+    //   - siteId: string (required, immutable, 1..64 chars)
+    //   - createdAt: timestamp (optional/serverTimestamp on create, immutable)
+    //   - updatedAt: timestamp (optional/serverTimestamp on update)
+    function isAppointmentStaff() {
+      return hasProfile()
+        && profile().role in ['SuperAdmin', 'RegistryOwner', 'PI', 'Cardiologist', 'SeniorResident', 'DEO'];
+    }
+
+    function isValidAppointment(data) {
+      return data.keys().hasOnly([
+               'appointmentId', 'patientId', 'patientName', 'mrn',
+               'dateAndTime', 'type', 'registry', 'facility', 'doctor',
+               'status', 'notes', 'siteId', 'createdAt', 'updatedAt'
+             ])
+          && data.keys().hasAll([
+               'appointmentId', 'patientId', 'patientName', 'mrn',
+               'dateAndTime', 'type', 'registry', 'facility', 'doctor',
+               'status', 'siteId'
+             ])
+          && data.appointmentId is string && data.appointmentId.size() > 0 && data.appointmentId.size() <= 64
+          && data.patientId is string && data.patientId.size() > 0 && data.patientId.size() <= 128
+          && data.patientName is string && data.patientName.size() > 0 && data.patientName.size() <= 200
+          && data.mrn is string && data.mrn.size() <= 64
+          && data.dateAndTime is string && data.dateAndTime.size() > 0 && data.dateAndTime.size() <= 64
+          && data.type is string && data.type.size() <= 128
+          && data.registry is string && data.registry.size() <= 128
+          && data.facility is string && data.facility.size() <= 128
+          && data.doctor is string && data.doctor.size() <= 128
+          && data.status in ['Today', 'Upcoming', 'Completed', 'Pending Acknowledgement', 'Cancelled']
+          && data.siteId is string && data.siteId.size() > 0 && data.siteId.size() <= 64
+          && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+          && (!('createdAt' in data) || data.createdAt is timestamp)
+          && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    match /appointments/{appointmentId} {
+      allow read: if inSite(resource.data.siteId);
+      allow create: if isAppointmentStaff()
+                    && inSite(request.resource.data.siteId)
+                    && isValidAppointment(request.resource.data)
+                    && request.resource.data.createdAt == request.time
+                    && !('updatedAt' in request.resource.data);
+      allow update: if isAppointmentStaff()
+                    && inSite(resource.data.siteId)
+                    && isValidAppointment(request.resource.data)
+                    && request.resource.data.siteId == resource.data.siteId
+                    && request.resource.data.patientId == resource.data.patientId
+                    && request.resource.data.appointmentId == resource.data.appointmentId
+                    && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+                    && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt == request.time);
+      allow delete: if canDelete() && inSite(resource.data.siteId);
+    }
+
     // Everything else is denied by default.
   }
 }

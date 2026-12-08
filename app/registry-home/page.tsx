@@ -8,6 +8,7 @@ import { getPatients, getAllLatestVisits, getAllCathProcedures } from '@/lib/fir
 import { notifyLoadError } from '@/lib/notify'
 import type { CathProcedure, Patient } from '@/lib/types'
 import { calculateLesionSuccess } from '@/lib/interventionalMetrics'
+import { useAppUser } from '@/context/AppUserContext'
 
 
 
@@ -235,6 +236,7 @@ function lastEntryLabel(days: number) {
 }
 
 export default function RegistryHomePage() {
+  const { currentUser, authLoading } = useAppUser()
   const [registries, setRegistries] = useState<RegistryCard[]>(REGISTRIES)
   const [loading, setLoading] = useState(true)
 
@@ -245,6 +247,7 @@ export default function RegistryHomePage() {
   }
 
   useEffect(() => {
+    if (authLoading || !currentUser) return
     async function loadData() {
       try {
         const [allPatients, allProcedures] = await Promise.all([
@@ -362,7 +365,9 @@ export default function RegistryHomePage() {
               return stat
             })
           } else if (r.id === 'cathlab') {
-            const pciProcedures = allProcedures.filter(p => p.procedureType !== 'Diagnostic Coronary Angiography')
+            const pciProcedures = allProcedures.filter(
+              p => p.procedureType !== 'Diagnostic Coronary Angiography' && p.procedureType !== 'Coronary Angiography (Diagnostic)'
+            )
             const allTreatedLesions = pciProcedures.flatMap(p => (p.lesions || []).filter(l => l.treatmentStrategy !== 'Medical Therapy'))
             
             // True Angiographic Success: TIMI 3 flow + residual stenosis threshold with NO in-lab MACE
@@ -426,11 +431,11 @@ export default function RegistryHomePage() {
             const syntaxHighRate = syntaxDocumentedCount > 0 ? Math.round((syntaxOver22Count / syntaxDocumentedCount) * 100) : null
 
             quickStats = r.quickStats.map(stat => {
-              if (stat.label === 'PCI Success') return { ...stat, value: '—', tooltip: 'not yet captured' }
+              if (stat.label === 'PCI Success') return { ...stat, value: pciSuccessRate !== null ? `${pciSuccessRate}%` : '—' }
               if (stat.label === 'Radial First') return { ...stat, value: radialRate !== null ? `${radialRate}%` : '—' }
               if (stat.label === 'DTB ≤ 90m') return { ...stat, value: dtbRate !== null ? `${dtbRate}%` : '—' }
-              if (stat.label === 'Multi-vessel') return { ...stat, value: '—', tooltip: 'not yet captured' }
-              if (stat.label === 'SYNTAX > 22') return { ...stat, value: '—', tooltip: 'not yet captured' }
+              if (stat.label === 'Multi-vessel') return { ...stat, value: multiVesselRate !== null ? `${multiVesselRate}%` : '—' }
+              if (stat.label === 'SYNTAX > 22') return { ...stat, value: syntaxHighRate !== null ? `${syntaxHighRate}%` : '—' }
               return stat
             })
 
@@ -438,7 +443,7 @@ export default function RegistryHomePage() {
               { name: 'Indication & Urgency', test: (p: CathProcedure) => !!(p.procedureType && p.clinicalIndication) },
               { name: 'Vascular Access', test: (p: CathProcedure) => !!(p.accessSite && p.sheathSize && p.closureDevice) },
               { name: 'Lesions & Anatomy', test: (p: CathProcedure) => Array.isArray(p.lesions) && p.lesions.length > 0 },
-              { name: 'Devices & Stents', test: (p: CathProcedure) => Array.isArray(p.lesions) && p.lesions.some(l => l.devices && l.devices.length > 0) },
+              { name: 'Devices & Stents', test: (p: CathProcedure) => (Array.isArray(p.devices) && p.devices.length > 0) || (Array.isArray(p.lesions) && p.lesions.some(l => l.devices && l.devices.length > 0)) },
               { name: 'Hemodynamics & Rad', test: (p: CathProcedure) => (p.contrastVolumeMl || 0) > 0 || (p.fluoroscopyTimeMinutes || 0) > 0 },
               { name: 'Complications & Safety', test: (p: CathProcedure) => p.complications != null },
             ]
@@ -474,7 +479,7 @@ export default function RegistryHomePage() {
               quickStats: quickStats
             }
           } else if (r.id === 'acs') {
-            const acsProcedures = allProcedures.filter(p => p.clinicalIndication === 'STEMI' || p.clinicalIndication === 'NSTEMI' || p.clinicalIndication === 'Unstable Angina')
+            const acsProcedures = allProcedures.filter(p => p.clinicalIndication === 'STEMI' || p.clinicalIndication === 'NSTEMI' || p.clinicalIndication === 'Unstable Angina' || p.clinicalIndication === 'UA')
             const stemiCases = acsProcedures.filter(p => p.clinicalIndication === 'STEMI' && p.stemiTimelines?.dtbMinutes != null)
             const dtbMet = stemiCases.filter(p => (p.stemiTimelines?.dtbMinutes ?? 999) <= 90).length
             const dtbRate = stemiCases.length > 0 ? Math.round((dtbMet / stemiCases.length) * 100) : null
@@ -505,6 +510,7 @@ export default function RegistryHomePage() {
 
             return {
               ...r,
+              status: acsPatientIds.size > 0 ? 'Active' as const : r.status,
               patients: acsPatientIds.size,
               newThisMonth: regPatients.filter(p => p.createdAt && new Date(p.createdAt) >= startOfMonth).length,
               lastEntryDaysAgo: r.lastEntryDaysAgo,
@@ -550,7 +556,7 @@ export default function RegistryHomePage() {
     }
 
     loadData()
-  }, [])
+  }, [authLoading, currentUser])
 
   const totalPatients = registries.reduce((sum, r) => sum + r.patients, 0)
   const activeCount   = registries.filter(r => r.status === 'Active' || r.status === 'Enrolling').length

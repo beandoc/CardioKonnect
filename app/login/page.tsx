@@ -203,7 +203,7 @@ export default function LoginPage() {
                 type="button"
                 onClick={() => {
                   setUsername('cardiokonnect')
-                  setPassword('DR A Jayachandra')
+                  setPassword('')
                 }}
                 className="p-2.5 rounded-xl bg-blue-950/30 border border-blue-500/25 hover:border-blue-500/60 hover:bg-blue-900/30 transition text-left group cursor-pointer focus:outline-none"
               >
@@ -219,7 +219,7 @@ export default function LoginPage() {
                 type="button"
                 onClick={() => {
                   setUsername('cathlab')
-                  setPassword('Dr Rajeev chauhan')
+                  setPassword('')
                 }}
                 className="p-2.5 rounded-xl bg-amber-950/25 border border-amber-500/25 hover:border-amber-500/60 hover:bg-amber-900/30 transition text-left group cursor-pointer focus:outline-none"
               >

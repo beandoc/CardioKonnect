@@ -21,16 +21,17 @@ export default function CathInterventionalRiskCard({
   latestVisit,
   compact = false
 }: Props) {
-  const age = (patient.dob ? getAge(patient.dob) : null) || patient.age || 67
-  const lvef = latestVisit?.lvef ?? patient.lvef ?? 55
-  const creatinine = latestVisit?.creatinine ?? (patient as any).creatinine ?? 1.18
-  const egfr = latestVisit?.egfr ?? (patient as any).egfr ?? 70
-  const hb = latestVisit?.hb ?? (patient as any).hb ?? 13.6
-  const wbc = (patient as any).wbc ?? 7.8
+  const age = (patient.dob ? getAge(patient.dob) : null) || patient.age || null
+  const lvef = latestVisit?.lvef ?? patient.lvef ?? null
+  const creatinine = latestVisit?.creatinine ?? (patient as any).creatinine ?? null
+  const egfr = latestVisit?.egfr ?? (patient as any).egfr ?? null
+  const hb = latestVisit?.hb ?? (patient as any).hb ?? null
+  const wbc = latestVisit?.wbc ?? (patient as any).wbc ?? null
   const priorBleed = Boolean(patient.comorbidities?.some(c => c.toLowerCase().includes('bleed')))
 
-  // 1. Calculate PRECISE-DAPT Bleeding Risk
+  // 1. Calculate PRECISE-DAPT Bleeding Risk (only when all required inputs are present)
   const preciseDapt = useMemo(() => {
+    if (age == null || egfr == null || hb == null || wbc == null) return null
     try {
       return calculatePRECISEDAPT({
         age,
@@ -39,38 +40,31 @@ export default function CathInterventionalRiskCard({
         whiteBloodCellCount: wbc,
         priorSpontaneousBleeding: priorBleed,
       })
-    } catch (e) {
-      return {
-        score: 14,
-        isHighBleedingRisk: false,
-        recommendedDaptDuration: 'Standard / Prolonged (12–24 months)' as const,
-        recommendation: 'PRECISE-DAPT Score = 14 (<25: Non-High Bleeding Risk). Standard DAPT duration (12 months) is recommended.',
-      }
+    } catch {
+      return null
     }
   }, [age, egfr, hb, wbc, priorBleed])
 
-  // 2. Calculate ACEF In-Hospital Mortality Risk
+  // 2. Calculate ACEF In-Hospital Mortality Risk (only when all required inputs are present)
   const acef = useMemo(() => {
+    if (age == null || lvef == null || creatinine == null) return null
     try {
       return calculateACEF({
         age,
         lvef,
         creatinine,
       })
-    } catch (e) {
-      return {
-        acefScore: 1.21,
-        riskTier: 'Intermediate' as const,
-        predictedInHospitalMortalityPct: 1.9,
-        recommendation: 'ACEF Score 1.21 (Intermediate Risk).',
-      }
+    } catch {
+      return null
     }
   }, [age, lvef, creatinine])
 
   // 3. Contrast & CIN Nephropathy Safety Check (Mehran / Cigarroa criteria)
-  const contrastVol = procedure?.contrastVolumeMl || 140
-  const contrastToEgfrRatio = egfr > 0 ? parseFloat((contrastVol / egfr).toFixed(2)) : 2.0
-  const isContrastSafe = contrastToEgfrRatio <= 3.0
+  const contrastVol = procedure?.contrastVolumeMl ?? null
+  const contrastToEgfrRatio = contrastVol != null && egfr != null && egfr > 0
+    ? parseFloat((contrastVol / egfr).toFixed(2))
+    : null
+  const isContrastSafe = contrastToEgfrRatio != null ? contrastToEgfrRatio <= 3.0 : true
 
   // 4. Secondary Prevention Adherence (6 Core Pillars)
   const meds = (patient as any).meds || {}
@@ -126,9 +120,11 @@ export default function CathInterventionalRiskCard({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* 1. PRECISE-DAPT */}
         <div className={cn('p-4 rounded-xl border flex flex-col justify-between space-y-3',
-          preciseDapt.isHighBleedingRisk
-            ? 'bg-rose-500/10 border-rose-500/25 text-rose-300'
-            : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+          !preciseDapt
+            ? 'bg-slate-800/40 border-slate-700/50 text-gray-300'
+            : preciseDapt.isHighBleedingRisk
+              ? 'bg-rose-500/10 border-rose-500/25 text-rose-300'
+              : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
         )}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
@@ -136,54 +132,75 @@ export default function CathInterventionalRiskCard({
               <span className="text-[11px] font-bold uppercase tracking-wider">PRECISE-DAPT Score</span>
             </div>
             <span className={cn('text-[10px] font-extrabold uppercase px-2 py-0.5 rounded border',
-              preciseDapt.isHighBleedingRisk ? 'bg-rose-500/20 border-rose-500/40 text-rose-300' : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+              !preciseDapt
+                ? 'bg-slate-700/40 border-slate-600/40 text-gray-400'
+                : preciseDapt.isHighBleedingRisk
+                  ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                  : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
             )}>
-              {preciseDapt.isHighBleedingRisk ? 'High Bleeding Risk (HBR)' : 'Non-HBR'}
+              {!preciseDapt ? 'Insufficient Data' : preciseDapt.isHighBleedingRisk ? 'High Bleeding Risk (HBR)' : 'Non-HBR'}
             </span>
           </div>
 
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-black text-white">{preciseDapt.score}</span>
-              <span className="text-xs text-gray-400 font-semibold">pts (cut-off: 25)</span>
-            </div>
-            <p className="text-xs font-bold text-white mt-1">{preciseDapt.recommendedDaptDuration}</p>
-          </div>
-
-          <p className="text-[11px] text-gray-300 leading-snug border-t border-white/10 pt-2">
-            {preciseDapt.isHighBleedingRisk
-              ? 'Abbreviated 3–6 month DAPT recommended to prevent major bleeding.'
-              : 'Standard 12-month DAPT is safe; reduces late stent thrombosis.'}
-          </p>
+          {preciseDapt ? (
+            <>
+              <div>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl font-black text-white">{preciseDapt.score}</span>
+                  <span className="text-xs text-gray-400 font-semibold">pts (cut-off: 25)</span>
+                </div>
+                <p className="text-xs font-bold text-white mt-1">{preciseDapt.recommendedDaptDuration}</p>
+              </div>
+              <p className="text-[11px] text-gray-300 leading-snug border-t border-white/10 pt-2">
+                {preciseDapt.isHighBleedingRisk
+                  ? 'Abbreviated 3–6 month DAPT recommended to prevent major bleeding.'
+                  : 'Standard 12-month DAPT is safe; reduces late stent thrombosis.'}
+              </p>
+            </>
+          ) : (
+            <p className="text-xs text-gray-400 leading-snug">
+              Requires Age, eGFR, Hb, and WBC from latest visit to compute PRECISE-DAPT.
+            </p>
+          )}
         </div>
 
         {/* 2. ACEF Mortality Risk */}
-        <div className="p-4 rounded-xl border bg-blue-500/10 border-blue-500/25 text-blue-300 flex flex-col justify-between space-y-3">
+        <div className={cn('p-4 rounded-xl border flex flex-col justify-between space-y-3',
+          !acef ? 'bg-slate-800/40 border-slate-700/50 text-gray-300' : 'bg-blue-500/10 border-blue-500/25 text-blue-300'
+        )}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-blue-400" />
               <span className="text-[11px] font-bold uppercase tracking-wider text-blue-300">In-Hospital Mortality (ACEF)</span>
             </div>
             <span className={cn('text-[10px] font-extrabold uppercase px-2 py-0.5 rounded border',
+              !acef ? 'bg-slate-700/40 border-slate-600/40 text-gray-400' :
               acef.riskTier === 'High' ? 'bg-rose-500/20 border-rose-500/40 text-rose-300' :
               acef.riskTier === 'Intermediate' ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' :
               'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
             )}>
-              {acef.riskTier} Risk
+              {!acef ? 'Insufficient Data' : `${acef.riskTier} Risk`}
             </span>
           </div>
 
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-black text-white">{acef.predictedInHospitalMortalityPct}%</span>
-              <span className="text-xs text-gray-400 font-semibold">Score: {acef.acefScore}</span>
-            </div>
-            <p className="text-xs font-bold text-white mt-1">Age / LVEF ({age}y / {lvef}%) Index</p>
-          </div>
-
-          <p className="text-[11px] text-gray-300 leading-snug border-t border-white/10 pt-2">
-            Cardiorenal-age adjusted mortality metric validated across NCDR &amp; SCAAR PCI registries.
-          </p>
+          {acef ? (
+            <>
+              <div>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl font-black text-white">{acef.predictedInHospitalMortalityPct}%</span>
+                  <span className="text-xs text-gray-400 font-semibold">Score: {acef.acefScore}</span>
+                </div>
+                <p className="text-xs font-bold text-white mt-1">Age / LVEF ({age}y / {lvef}%) Index</p>
+              </div>
+              <p className="text-[11px] text-gray-300 leading-snug border-t border-white/10 pt-2">
+                Cardiorenal-age adjusted mortality metric validated across NCDR &amp; SCAAR PCI registries.
+              </p>
+            </>
+          ) : (
+            <p className="text-xs text-gray-400 leading-snug">
+              Requires Age, LVEF, and Serum Creatinine to compute ACEF score.
+            </p>
+          )}
         </div>
 
         {/* 3. CIN / Nephropathy Safety Ratio */}
@@ -196,18 +213,22 @@ export default function CathInterventionalRiskCard({
               <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">Contrast / CIN Safety</span>
             </div>
             <span className={cn('text-[10px] font-extrabold uppercase px-2 py-0.5 rounded border',
-              isContrastSafe ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+              contrastToEgfrRatio == null
+                ? 'bg-slate-700/40 border-slate-600/40 text-gray-400'
+                : isContrastSafe ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-rose-500/20 border-rose-500/40 text-rose-300'
             )}>
-              {isContrastSafe ? 'Safe Ratio' : 'High CIN Risk'}
+              {contrastToEgfrRatio == null ? 'Not Recorded' : isContrastSafe ? 'Safe Ratio' : 'High CIN Risk'}
             </span>
           </div>
 
           <div>
             <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-black text-white">{contrastToEgfrRatio}</span>
+              <span className="text-3xl font-black text-white">{contrastToEgfrRatio ?? '—'}</span>
               <span className="text-xs text-gray-400 font-semibold">Contrast:eGFR Ratio</span>
             </div>
-            <p className="text-xs font-bold text-white mt-1">{contrastVol} mL / {egfr} mL/min/1.73m²</p>
+            <p className="text-xs font-bold text-white mt-1">
+              {contrastVol != null ? `${contrastVol} mL` : '— mL'} / {egfr != null ? `${egfr} mL/min/1.73m²` : '— eGFR'}
+            </p>
           </div>
 
           <p className="text-[11px] text-gray-300 leading-snug border-t border-white/10 pt-2">

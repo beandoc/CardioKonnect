@@ -496,6 +496,7 @@ export default function ReportsArchitecturePage() {
   const facilityName = isKanpur ? 'Kanpur Cardiac Apex Hospital' : 'AICTS Pune'
 
   useEffect(() => {
+    if (!currentUser) return
     async function load() {
       try {
         const [pts, vMap, procs] = await Promise.all([
@@ -548,7 +549,9 @@ export default function ReportsArchitecturePage() {
   const quadPct = Math.round((quadCount / hfTotal) * 100)
 
   // Interventional calculations
-  const pciProcedures = procedures.filter(p => p.procedureType !== 'Diagnostic Coronary Angiography')
+  const pciProcedures = procedures.filter(
+    p => p.procedureType !== 'Diagnostic Coronary Angiography' && p.procedureType !== 'Coronary Angiography (Diagnostic)'
+  )
   const allTreatedLesions = pciProcedures.flatMap(p => (p.lesions || []).filter(l => l.treatmentStrategy !== 'Medical Therapy'))
   const successfulLesions = pciProcedures.flatMap(p => {
     const hasMace = !!(complicationFlags(p).inLabDeath || complicationFlags(p).emergencyCabg || complicationFlags(p).acuteStentThrombosis || complicationFlags(p).periproceduralMi)
@@ -577,7 +580,7 @@ export default function ReportsArchitecturePage() {
           title: 'Disease Category Distribution',
           category: 'Operational Reports',
           description: 'Prevalence maps of CAD, HF, Arrhythmias, and comorbidities.',
-          metrics: [`Heart Failure: 100%`, `Ischemic CAD: ${Math.round((patients.filter(p => p.comorbidCAD || p.comorbidPriorPCI).length / Math.max(total, 1)) * 100)}%`],
+          metrics: [`Heart Failure: ${total > 0 ? Math.round((hfPatients.length / total) * 100) : 0}%`, `Ischemic CAD: ${total > 0 ? Math.round((patients.filter(p => p.comorbidCAD || p.comorbidPriorPCI).length / total) * 100) : 0}%`],
         },
       ],
       hf: [
@@ -702,8 +705,8 @@ export default function ReportsArchitecturePage() {
         {
           title: 'Institutional Quality Benchmarking',
           category: 'Quality & Benchmark Reports',
-          description: 'Guideline adherence and quality metrics at AICTS Pune.',
-          metrics: [`GDMT Assessment Rate: 100%`, `Protocol Compliance: High`],
+          description: `Guideline adherence and quality metrics at ${facilityName}.`,
+          metrics: [`Quadruple GDMT: ${quadPct}%`, `HF Cohort: ${hfPatients.length}`, `PCI Success: ${livePciSuccess}`],
         },
       ],
     } as Record<string, any[]>
@@ -1007,7 +1010,7 @@ export default function ReportsArchitecturePage() {
           </div>
 
           {/* Active Reports Grid */}
-          {['arrhythmia', 'device', 'structural', 'imaging', 'outcomes', 'quality'].includes(activeSection) ? (
+          {['arrhythmia', 'device', 'structural', 'imaging'].includes(activeSection) ? (
             <div className="glass-card p-10 border border-amber-500/20 text-center space-y-4">
               <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center justify-center mx-auto">
                 <Database className="w-7 h-7" />
@@ -1350,7 +1353,7 @@ export default function ReportsArchitecturePage() {
                   </div>
 
                   <p className="text-[9px] text-gray-500 mt-6 leading-tight border-t border-slate-800 pt-3">
-                    Quality metrics are audited dynamically against national guidelines. Center rank: 92nd percentile.
+                    Quality metrics are audited dynamically from live site registry records.
                   </p>
                 </div>
 

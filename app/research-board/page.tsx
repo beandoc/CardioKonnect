@@ -219,6 +219,7 @@ export default function ResearchBoardPage() {
     const ageB = byType.HFpEF.map(r => getAge(r.patient.dob)).filter((a): a is number => a != null)
     return {
       age: tTest(ageA, ageB).pValue,
+      sex: chiCat(byType.HFrEF.filter(r => r.patient.sex === 'Male').length, byType.HFpEF.filter(r => r.patient.sex === 'Male').length, byType.HFrEF.length, byType.HFpEF.length),
       lvef: tt('lvef'),
       hr: tt('heartRate'),
       sbp: tt('bpSystolic'),
@@ -483,8 +484,8 @@ export default function ResearchBoardPage() {
                   {
                     section: 'Demographics & Anthropometrics',
                     rows: [
-                      { label: 'Age (years)', vals: [fmtMean(gs.all.ageMean, gs.all.ageSD), fmtMean(gs.hfref.ageMean, gs.hfref.ageSD), fmtMean(gs.hfmref.ageMean, gs.hfmref.ageSD), fmtMean(gs.hfpef.ageMean, gs.hfpef.ageSD)], p: NaN, note: 'Mean ± SD' },
-                      { label: 'Male sex', vals: [gs.all.pctMale, gs.hfref.pctMale, gs.hfmref.pctMale, gs.hfpef.pctMale], p: pVals.htn, note: 'n (%)' },
+                      { label: 'Age (years)', vals: [fmtMean(gs.all.ageMean, gs.all.ageSD), fmtMean(gs.hfref.ageMean, gs.hfref.ageSD), fmtMean(gs.hfmref.ageMean, gs.hfmref.ageSD), fmtMean(gs.hfpef.ageMean, gs.hfpef.ageSD)], p: pVals.age, note: 'Mean ± SD' },
+                      { label: 'Male sex', vals: [gs.all.pctMale, gs.hfref.pctMale, gs.hfmref.pctMale, gs.hfpef.pctMale], p: pVals.sex, note: 'n (%)' },
                     ],
                   },
                   {

@@ -13,7 +13,7 @@ export function computeAcsRegistry(
 ): RegistryData | null {
   try {
     const acsProcedures = procedures.filter(
-      p => p.clinicalIndication === 'STEMI' || p.clinicalIndication === 'NSTEMI' || p.clinicalIndication === 'Unstable Angina'
+      p => p.clinicalIndication === 'STEMI' || p.clinicalIndication === 'NSTEMI' || p.clinicalIndication === 'Unstable Angina' || p.clinicalIndication === 'UA'
     )
     const acsPatientIds = new Set(acsProcedures.map(p => p.patientId))
     patients.forEach(p => {
@@ -115,7 +115,12 @@ export function computeAcsRegistry(
     // Presentation phenotype (Mutually exclusive)
     const presCounts: Record<string, number> = { STEMI: 0, NSTEMI: 0, 'Unstable Angina': 0, 'Stable CAD': 0 }
     acsProcedures.forEach(p => {
-      if (p.clinicalIndication && p.clinicalIndication in presCounts) presCounts[p.clinicalIndication]++
+      const ind = p.clinicalIndication === 'UA'
+        ? 'Unstable Angina'
+        : p.clinicalIndication === 'Chronic Coronary Syndrome'
+          ? 'Stable CAD'
+          : p.clinicalIndication
+      if (ind && ind in presCounts) presCounts[ind]++
     })
     const presData = Object.entries(presCounts).map(([name, value]) => ({ name, value })).filter(d => d.value > 0)
 

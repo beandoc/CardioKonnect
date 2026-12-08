@@ -147,7 +147,7 @@ function CustomSurvivalTooltip({ active, payload }: any) {
 }
 
 function RiskCalculatorContent() {
-  const { currentUser } = useAppUser()
+  const { currentUser, authLoading } = useAppUser()
   const searchParams = useSearchParams()
   const router = useRouter()
   
@@ -376,9 +376,15 @@ function RiskCalculatorContent() {
     setCharmSmoker(isSmoker)
 
     // 5. CHA2DS2-VASc
+    const hasHF =
+      pt.registryId === 'hf' ||
+      Boolean(pt.registryIds?.includes('hf')) ||
+      Boolean(vt?.hfType) ||
+      ptComorbidities.includes('heart failure') ||
+      ptComorbidities.includes('chf')
     setChadsAge(age)
     setChadsSex(pt.sex === 'Female' ? 'Female' : 'Male')
-    setChadsCHF(true)
+    setChadsCHF(hasHF)
     setChadsHTN(hasHTN)
     setChadsDiabetes(hasDiabetes)
     setChadsStroke(hasStroke)
@@ -412,7 +418,7 @@ function RiskCalculatorContent() {
     if (vt?.creatinine != null) setCinCreatinine(vt.creatinine)
     if (vt?.contrastVolumeMl) setCinContrast(vt.contrastVolumeMl)
     setCinDiabetes(hasDiabetes)
-    setCinHF(true)
+    setCinHF(hasHF)
     setCinHypotension(vt?.bpSystolic != null && vt.bpSystolic < 90)
 
     // 9. Readmission Risk
@@ -438,6 +444,7 @@ function RiskCalculatorContent() {
 
   // Load patient list and map on mount
   useEffect(() => {
+    if (authLoading || !currentUser) return
     async function loadAllRegistryData() {
       try {
         const [pts, vmap] = await Promise.all([getPatients(), getAllLatestVisits()])
@@ -458,7 +465,7 @@ function RiskCalculatorContent() {
       }
     }
     loadAllRegistryData()
-  }, [patientId])
+  }, [patientId, authLoading, currentUser])
 
   // Handle patient dropdown change
   const handleSelectPatient = (id: string) => {
@@ -772,13 +779,13 @@ function RiskCalculatorContent() {
                 className="w-full bg-slate-950 border border-blue-500/30 rounded-xl px-3 py-2 text-xs text-white font-medium focus:outline-none focus:border-blue-400 cursor-pointer shadow-inner"
               >
                 <option value="cathlab">
-                  Cath Lab & Interventional PCI (Apex Hospital Kanpur · {allPatients.filter(p => p.siteId === 'KANPUR_APEX' || p.registryId === 'cathlab').length} pts)
+                  Cath Lab & Interventional PCI (Apex Hospital Kanpur · {filterPatientsByAccess(currentUser, allPatients).filter(p => p.siteId === 'KANPUR_APEX' || p.registryId === 'cathlab').length} pts)
                 </option>
                 <option value="cad">Coronary Artery Disease & ACS (CAD)</option>
-                <option value="hf">Heart Failure Registry (AICTS Pune · {allPatients.filter(p => (p.registryId || 'hf') === 'hf' && p.siteId !== 'KANPUR_APEX').length} pts)</option>
+                <option value="hf">Heart Failure Registry (AICTS Pune · {filterPatientsByAccess(currentUser, allPatients).filter(p => (p.registryId || 'hf') === 'hf' && p.siteId !== 'KANPUR_APEX').length} pts)</option>
                 <option value="af">Atrial Fibrillation & Arrhythmias (AF)</option>
                 <option value="vhd">Valvular & Structural Heart (VHD)</option>
-                <option value="all">All Registries & Cohorts ({allPatients.length} pts)</option>
+                <option value="all">All Registries & Cohorts ({filterPatientsByAccess(currentUser, allPatients).length} pts)</option>
               </select>
             </div>
           </div>
@@ -797,13 +804,15 @@ function RiskCalculatorContent() {
                 <option value="" className="text-gray-400">
                   — Manual Simulation Mode (Enter custom parameters) —
                 </option>
-                <optgroup label="⚡ Cath Lab Registry Dummy Simulation Presets (Apex Kanpur)">
-                  {DUMMY_CATH_PATIENTS.map(dp => (
-                    <option key={dp.id} value={dp.id} className="text-amber-300 font-semibold bg-slate-900">
-                      {dp.label}
-                    </option>
-                  ))}
-                </optgroup>
+                {process.env.NODE_ENV !== 'production' && (
+                  <optgroup label="⚡ Cath Lab Registry Dummy Simulation Presets (Apex Kanpur)">
+                    {DUMMY_CATH_PATIENTS.map(dp => (
+                      <option key={dp.id} value={dp.id} className="text-amber-300 font-semibold bg-slate-900">
+                        {dp.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
                 {selectablePatients.length > 0 && (
                   <optgroup label={`Enrolled Registry Patients (${selectablePatients.length})`}>
                     {selectablePatients.map((p) => {

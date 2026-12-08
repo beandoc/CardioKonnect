@@ -226,7 +226,7 @@ export function calculateRadialFirstMetric(procs: CathProcedure[]): RegistryMetr
  * STEMI Door-to-Balloon Compliance Rate (% ≤ 90 min).
  */
 export function calculateDtbComplianceMetric(procs: CathProcedure[]): RegistryMetricResult {
-  const stemiProcs = procs.filter(p => p.presentation === 'STEMI')
+  const stemiProcs = procs.filter(isStemiProcedure)
   const validDtbProcs = stemiProcs.map(p => calculateDoorToBalloonMin(p)).filter((d): d is number => d !== null)
   const denominator = validDtbProcs.length
   const numerator = validDtbProcs.filter(d => d <= 90).length
@@ -250,7 +250,7 @@ export function calculateMedianDtbMin(procs: CathProcedure[]): {
   count: number
   isSuppressed: boolean
 } {
-  const stemiProcs = procs.filter(p => p.presentation === 'STEMI')
+  const stemiProcs = procs.filter(isStemiProcedure)
   const validTimes = stemiProcs.map(p => calculateDoorToBalloonMin(p)).filter((d): d is number => d !== null).sort((a, b) => a - b)
   const count = validTimes.length
   const isSuppressed = count < MINIMUM_SAMPLE_SIZE
@@ -308,7 +308,7 @@ export function calculateMajorBleedingMetric(procs: CathProcedure[]): RegistryMe
  * Proportion of STEMI patients treated with pre-hospital or spoke-hospital thrombolysis prior to catheterization.
  */
 export function calculatePharmacoInvasiveMetric(procs: CathProcedure[]): RegistryMetricResult {
-  const stemiProcs = procs.filter(p => p.presentation === 'STEMI')
+  const stemiProcs = procs.filter(isStemiProcedure)
   const denominator = stemiProcs.length
   const numerator = stemiProcs.filter(p => p.thrombolysisGiven).length
   const isSuppressed = denominator < MINIMUM_SAMPLE_SIZE

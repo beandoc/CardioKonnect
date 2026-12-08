@@ -203,7 +203,29 @@ const BUILDERS: Record<string, Builder> = {
       summary: `Monthly contrast-induced AKI rate and mean dose-area product across ${procedures.length} procedures. Mean DAP uses only procedures with a recorded DAP.`,
     }
   },
+
+  'PCI Quality & Lesion Success Benchmarks': ({ procedures }) => {
+    const pci = procedures.filter(
+      p => p.procedureType !== 'Diagnostic Coronary Angiography' && p.procedureType !== 'Coronary Angiography (Diagnostic)'
+    )
+    const chartData = byMonth(pci).map(([key, procs]) => {
+      const treated = procs.flatMap(p => (p.lesions || []).filter(l => l.treatmentStrategy !== 'Medical Therapy'))
+      const timi3 = treated.filter(l => l.postTimiFlow === 3)
+      const radial = procs.filter(p => p.accessSite?.includes('Radial'))
+      return {
+        month: monthLabel(key),
+        'TIMI 3 Flow (%)': pct(timi3.length, treated.length),
+        'Radial Access (%)': pct(radial.length, procs.length),
+      }
+    })
+    return {
+      chartData,
+      summary: `Monthly PCI TIMI 3 flow and radial access benchmarks across ${pci.length} interventional procedures.`,
+    }
+  },
 }
+
+BUILDERS['Outcomes & Adverse Event Surveillance'] = BUILDERS['Outcomes & MACE Records']
 
 /** Live chart data for a report, or null when the registry captures no data for it. */
 export function buildLiveReport(title: string, src: ReportSource): LiveReport | null {

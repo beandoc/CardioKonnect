@@ -91,7 +91,16 @@ function AppointmentsAndConsentsContent() {
   const [selectedConsentPatient, setSelectedConsentPatient] = useState<Patient | null>(null)
   const [isConsentModalOpen, setIsConsentModalOpen] = useState(false)
   const [isUpdatingConsent, setIsUpdatingConsent] = useState(false)
-  const [targetConsentStatus, setTargetConsentStatus] = useState<'Granted' | 'Revoked' | 'Pending'>('Granted')
+  const [targetConsentStatus, setTargetConsentStatus] = useState<'Granted' | 'Revoked' | 'Pending' | 'Declined'>('Granted')
+
+  useEffect(() => {
+    if (!currentUser) return
+    setScheduleForm(prev => ({
+      ...prev,
+      doctor: currentUser.name || prev.doctor,
+      facility: currentUser.siteId === 'KANPUR_APEX' ? 'Kanpur Cardiac Apex Hospital' : 'AICTS Pune',
+    }))
+  }, [currentUser])
 
   useEffect(() => {
     const tab = searchParams.get('tab')
@@ -279,14 +288,15 @@ function AppointmentsAndConsentsContent() {
   // Unified Consents from real Firestore Patients
   const consents = useMemo(() => {
     return patients.map(p => {
-      const status: 'Granted' | 'Revoked' | 'Pending' =
+      const status: 'Granted' | 'Revoked' | 'Pending' | 'Declined' =
         p.consentStatus === 'Revoked' ? 'Revoked' :
-        p.consentStatus === 'Pending' ? 'Pending' :
-        'Granted'
+        p.consentStatus === 'Declined' ? 'Declined' :
+        p.consentStatus === 'Granted' ? 'Granted' :
+        'Pending'
 
-      const created = p.consentDate || p.createdAt?.slice(0, 10) || '2026-01-01'
-      const year = Number(created.slice(0, 4)) || 2026
-      const expiry = `${year + 2}-12-31`
+      const created = p.consentDate || p.createdAt?.slice(0, 10) || ''
+      const year = created ? Number(created.slice(0, 4)) : 0
+      const expiry = year ? `${year + 2}-12-31` : '—'
 
       return {
         id: `CNS-${p.mrn || p.id.slice(0, 8)}`,
@@ -296,7 +306,7 @@ function AppointmentsAndConsentsContent() {
         facility: p.hospitalName || (p.siteId === 'KANPUR_APEX' ? 'Kanpur Cardiac Apex Hospital' : 'AICTS Pune'),
         provider: p.primaryDoctor || (p.siteId === 'KANPUR_APEX' ? 'Dr. Rajeev Chauhan' : 'Dr. A. Jayachandra'),
         status,
-        created,
+        created: created || '—',
         expiry,
         rawPatient: p,
       } as UnifiedConsent
@@ -311,9 +321,11 @@ function AppointmentsAndConsentsContent() {
         c.consent.toLowerCase().includes(q) ||
         c.id.toLowerCase().includes(q)
       const matchStatus = statusFilter === 'All' || c.status === statusFilter
-      return matchSearch && matchStatus
+      const matchCategory =
+        categoryFilter === 'All' || c.consent.toLowerCase().includes(categoryFilter.toLowerCase())
+      return matchSearch && matchStatus && matchCategory
     })
-  }, [consents, consentSearch, statusFilter])
+  }, [consents, consentSearch, statusFilter, categoryFilter])
 
   // Consents Pagination State
   const [consentPage, setConsentPage] = useState(1)
@@ -988,8 +1000,9 @@ function AppointmentsAndConsentsContent() {
                   className="form-select w-full px-3 py-2 text-xs font-semibold"
                 >
                   <option value="Granted">Granted (Full Registry Participation)</option>
-                  <option value="Revoked">Revoked (Participant Withdrew)</option>
                   <option value="Pending">Pending (Consent Form Awaiting Signature)</option>
+                  <option value="Declined">Declined (Participant Declined)</option>
+                  <option value="Revoked">Revoked (Participant Withdrew)</option>
                 </select>
               </div>
 

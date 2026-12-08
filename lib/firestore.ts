@@ -315,9 +315,10 @@ async function updatePatientCachedFields(patientId: string): Promise<void> {
   let latestVisitData: any = null
   visitsSnap.docs.forEach(doc => {
     const d = doc.data()
-    if (d.visitDate) {
-      if (!latestDate || new Date(d.visitDate).getTime() > new Date(latestDate).getTime()) {
-        latestDate = d.visitDate
+    const vDate = toDate(d.visitDate)
+    if (vDate) {
+      if (!latestDate || new Date(vDate).getTime() > new Date(latestDate).getTime()) {
+        latestDate = vDate
         latestVisitData = d
       }
     }
@@ -332,16 +333,30 @@ async function updatePatientCachedFields(patientId: string): Promise<void> {
 
   procsSnap.docs.forEach(doc => {
     const d = doc.data()
-    hasAngio = true
-    const pDate = d.procedureDate || (typeof d.procedureDateTime === 'string' ? d.procedureDateTime.slice(0, 10) : '')
+    if (
+      d.procedureType === 'Coronary Angiography (Diagnostic)' ||
+      d.procedureType === 'Diagnostic Coronary Angiography' ||
+      d.procedureType === 'PCI' ||
+      d.procedureType === 'Primary PCI' ||
+      d.procedureType === 'Rescue PCI' ||
+      d.procedureType === 'Elective PCI' ||
+      d.segmentStenosisMap ||
+      (Array.isArray(d.lesions) && d.lesions.length > 0)
+    ) {
+      hasAngio = true
+    }
+    const pDate = toDate(d.procedureDate) || (typeof d.procedureDateTime === 'string' ? d.procedureDateTime.slice(0, 10) : '')
     if (pDate && (!latestProcDate || new Date(pDate).getTime() > new Date(latestProcDate).getTime())) {
       latestProcDate = pDate
     }
     if ((d.lesions && d.lesions.some((l: any) => l.treated)) || (d.devices && d.devices.length > 0)) {
       priorPCI = true
     }
-    if (d.segmentStenosisMap) {
-      const map = d.segmentStenosisMap
+    if (typeof d.syntaxScore === 'number') {
+      syntax = d.syntaxScore
+    }
+    if (d.segmentStenosisMap || (Array.isArray(d.lesions) && d.lesions.length > 0)) {
+      const map = d.segmentStenosisMap || {}
       let lmStenosis = map[5] ?? 0
       let ladMax = Math.max(map[6] ?? 0, map[7] ?? 0, map[8] ?? 0, map[9] ?? 0, map[10] ?? 0)
       let lcxMax = Math.max(map[11] ?? 0, map[12] ?? 0, map[13] ?? 0, map[14] ?? 0, map[15] ?? 0)
@@ -390,14 +405,13 @@ async function updatePatientCachedFields(patientId: string): Promise<void> {
   if (latestVisitData) {
     updates.hfType = latestVisitData.hfType || ''
     updates.nyha = latestVisitData.nyha || ''
-    updates.lvef = parseNumeric(latestVisitData.lvef) ?? null
-    if (syntax !== undefined) {
-      updates.latestSyntaxScore = parseNumeric(syntax) ?? null
-    }
+    const parsedLvef = parseNumeric(latestVisitData.lvef)
+    if (parsedLvef !== undefined) updates.lvef = parsedLvef
+    const parsedSyntax = parseNumeric(syntax)
+    if (parsedSyntax !== undefined) updates.latestSyntaxScore = parsedSyntax
   } else if (visitsSnap.empty) {
     updates.hfType = ''
     updates.nyha = ''
-    updates.lvef = null
   }
 
   await updateDoc(doc(db, 'patients', patientId), cleanForFirestore(updates))
@@ -788,15 +802,16 @@ export async function setRegistryFields(fields: RegistryField[]): Promise<void> 
 
 export async function addOutcomeEvent(patientId: string, input: OutcomeEventInput): Promise<string> {
   const siteId = await getPatientSiteId(patientId)
+  const clean = cleanForFirestore(input)
   const ref = doc(collection(db, 'patients', patientId, 'outcomes'))
   const batch = writeBatch(db)
   batch.set(ref, {
-    ...input,
+    ...clean,
     patientId,
     siteId,
     createdAt: serverTimestamp(),
   })
-  stageAudit(batch, 'CREATE', 'outcome', ref.id, patientId, input)
+  stageAudit(batch, 'CREATE', 'outcome', ref.id, patientId, clean)
   await batch.commit()
   return ref.id
 }
@@ -891,6 +906,67 @@ export async function writeAudit(
   payload?: unknown,
 ): Promise<void> {
   await addDoc(collection(db, 'auditLog'), auditEntry(action, entityType, entityId, patientId, payload))
+}
+
+export interface AuditLogDoc {
+  id: string
+  action: AuditAction
+  entityType: AuditEntity
+  entityId: string
+  patientId: string
+  uid: string
+  userId: string
+  siteId: string
+  fields: string[]
+  at: string
+}
+
+export async function getAuditLogs(maxResults = 200): Promise<AuditLogDoc[]> {
+  const scope = requireScope()
+  try {
+    const q = scope.global
+      ? query(collection(db, 'auditLog'), orderBy('at', 'desc'), limit(maxResults))
+      : query(collection(db, 'auditLog'), where('siteId', '==', scope.siteId), orderBy('at', 'desc'), limit(maxResults))
+    const snap = await getDocs(q)
+    return snap.docs.map(d => {
+      const data = d.data()
+      return {
+        id: d.id,
+        action: data.action || 'VIEW',
+        entityType: data.entityType || 'session',
+        entityId: data.entityId || '',
+        patientId: data.patientId || '',
+        uid: data.uid || '',
+        userId: data.userId || '',
+        siteId: data.siteId || '',
+        fields: Array.isArray(data.fields) ? data.fields : [],
+        at: toDate(data.at),
+      }
+    })
+  } catch {
+    const snap = await getDocs(
+      scope.global
+        ? query(collection(db, 'auditLog'), limit(maxResults))
+        : query(collection(db, 'auditLog'), where('siteId', '==', scope.siteId), limit(maxResults))
+    )
+    return snap.docs
+      .map(d => {
+        const data = d.data()
+        return {
+          id: d.id,
+          action: data.action || 'VIEW',
+          entityType: data.entityType || 'session',
+          entityId: data.entityId || '',
+          patientId: data.patientId || '',
+          uid: data.uid || '',
+          userId: data.userId || '',
+          siteId: data.siteId || '',
+          fields: Array.isArray(data.fields) ? data.fields : [],
+          at: toDate(data.at),
+        }
+      })
+      .sort((a, b) => (b.at || '').localeCompare(a.at || ''))
+  }
 }
 
 // ─── Clinical alert acknowledgements ─────────────────────────────────────────
@@ -1064,8 +1140,12 @@ export async function deleteCathProcedure(id: string, patientId?: string): Promi
   if (patientId) {
     return deleteProcedure(patientId, id)
   }
+  const scope = requireScope()
   try {
-    const snap = await getDocs(query(collectionGroup(db, 'procedures'), limit(1000)))
+    const q = scope.global
+      ? query(collectionGroup(db, 'procedures'), limit(1000))
+      : query(collectionGroup(db, 'procedures'), where('siteId', '==', scope.siteId), limit(1000))
+    const snap = await getDocs(q)
     const match = snap.docs.find(d => d.id === id)
     if (match) {
       const pid = match.ref.parent.parent?.id || ''
@@ -1099,19 +1179,27 @@ export type AppointmentInput = Omit<AppointmentDoc, 'id' | 'createdAt'>
 
 export async function getAppointments(): Promise<AppointmentDoc[]> {
   const scope = requireScope()
+  const mapDoc = (d: any): AppointmentDoc => {
+    const data = d.data()
+    return {
+      id: d.id,
+      ...data,
+      createdAt: data.createdAt ? toDate(data.createdAt) : undefined,
+    } as AppointmentDoc
+  }
   try {
     const q = scope.global
       ? query(collection(db, 'appointments'), orderBy('dateAndTime', 'desc'))
       : query(collection(db, 'appointments'), where('siteId', '==', scope.siteId), orderBy('dateAndTime', 'desc'))
     const snap = await getDocs(q)
-    return snap.docs.map(d => ({ id: d.id, ...d.data() } as AppointmentDoc))
+    return snap.docs.map(mapDoc)
   } catch {
     const snap = await getDocs(
       scope.global
         ? collection(db, 'appointments')
         : query(collection(db, 'appointments'), where('siteId', '==', scope.siteId))
     )
-    const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as AppointmentDoc))
+    const list = snap.docs.map(mapDoc)
     return list.sort((a, b) => (b.dateAndTime || '').localeCompare(a.dateAndTime || ''))
   }
 }
@@ -1153,4 +1241,47 @@ export async function deleteAppointment(id: string, patientId: string): Promise<
   batch.delete(ref)
   stageAudit(batch, 'DELETE', 'appointment', id, patientId)
   await batch.commit()
+}
+
+// ─── Site Settings (Providers, Languages, Log Categories, Profile) ──────────
+
+export interface SiteSettingsDoc {
+  providers?: any[]
+  languages?: any[]
+  logCategories?: any[]
+  userProfiles?: Record<string, { fullName?: string; department?: string; roleLabel?: string; updatedAt?: string }>
+  updatedAt?: string
+}
+
+export async function getSiteSettings(): Promise<SiteSettingsDoc | null> {
+  const scope = requireScope()
+  const docId = scope.siteId || 'global'
+  try {
+    const snap = await getDoc(doc(db, 'siteSettings', docId))
+    if (!snap.exists()) return null
+    const data = snap.data()
+    return {
+      ...data,
+      updatedAt: data.updatedAt ? toDate(data.updatedAt) : undefined,
+    } as SiteSettingsDoc
+  } catch (err) {
+    console.warn('getSiteSettings failed:', err)
+    return null
+  }
+}
+
+export async function saveSiteSettings(partial: Partial<SiteSettingsDoc>): Promise<void> {
+  const scope = requireScope()
+  const docId = scope.siteId || 'global'
+  const clean = cleanForFirestore(partial)
+  await setDoc(
+    doc(db, 'siteSettings', docId),
+    {
+      ...clean,
+      siteId: docId,
+      updatedAt: serverTimestamp(),
+      updatedBy: scope.userId,
+    },
+    { merge: true }
+  )
 }

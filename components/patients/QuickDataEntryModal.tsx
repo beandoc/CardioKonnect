@@ -162,7 +162,7 @@ export default function QuickDataEntryModal({
       setHb(latestVisit?.hb != null ? String(latestVisit.hb) : '')
       setFerritin(latestVisit?.ferritin != null ? String(latestVisit.ferritin) : '')
       setTransferrinSat(latestVisit?.transferrinSat != null ? String(latestVisit.transferrinSat) : '')
-      setRhythm(latestVisit?.rhythm || 'Sinus Rhythm')
+      setRhythm(latestVisit?.rhythm || 'Sinus')
       setEtiology(
         (latestVisit?.etiology && latestVisit.etiology.length > 0)
           ? latestVisit.etiology.join(', ')
@@ -224,7 +224,7 @@ export default function QuickDataEntryModal({
   useEffect(() => {
     const numLvef = parseFloat(lvef)
     if (!isNaN(numLvef)) {
-      if (numLvef < 40) setHfType('HFrEF')
+      if (numLvef <= 40) setHfType('HFrEF')
       else if (numLvef < 50) setHfType('HFmrEF')
       else setHfType('HFpEF')
     }

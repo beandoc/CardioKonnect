@@ -360,9 +360,13 @@ export function computeHfRegistry(patients: Patient[], visits: Visit[]): Registr
     // Device therapy
     const deviceCounts = { 'No Device': 0, ICD: 0, 'CRT-D': 0, 'ICD + CRT-D': 0 }
     hfPatients.forEach(p => {
-      if (p.icdPresence && p.crtPresence) deviceCounts['ICD + CRT-D']++
-      else if (p.icdPresence) deviceCounts.ICD++
-      else if (p.crtPresence) deviceCounts['CRT-D']++
+      const pVisits = visitsByPatient.get(p.id) || []
+      const visitDevices = new Set(pVisits.flatMap((v: Visit) => v.device || []))
+      const hasIcd = Boolean(p.icdPresence || visitDevices.has('ICD'))
+      const hasCrt = Boolean(p.crtPresence || visitDevices.has('CRT-D') || visitDevices.has('CRT-P'))
+      if (hasIcd && hasCrt) deviceCounts['ICD + CRT-D']++
+      else if (hasIcd) deviceCounts.ICD++
+      else if (hasCrt) deviceCounts['CRT-D']++
       else deviceCounts['No Device']++
     })
     const deviceData = Object.entries(deviceCounts).map(([name, value]) => ({ name, value })).filter(x => x.value > 0)

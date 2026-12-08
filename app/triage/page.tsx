@@ -85,9 +85,9 @@ export default function TriagePage() {
             }
 
             // Run Clinical Intelligence Computations
-            const risk = computeMLRiskProfile(patient, latestVisit, allVisits)
+            const risk = computeMLRiskProfile(patient, latestVisit, patientVisits)
             const gdmt = evaluateGDMT(patient, latestVisit)
-            const alerts = generateClinicalAlerts(patient, latestVisit, allVisits)
+            const alerts = generateClinicalAlerts(patient, latestVisit, patientVisits)
             const completeness = scoreDataCompleteness(latestVisit)
 
             // Gather missing fields from all completeness domains
@@ -135,7 +135,7 @@ export default function TriagePage() {
             return {
               patient,
               latestVisit,
-              allVisits,
+              allVisits: patientVisits,
               riskScore: risk.insufficientData ? 0 : risk.oneYearEventProbability,
               riskCategory: risk.insufficientData ? 'Not estimable' as const : risk.riskCategory,
               primaryDriver: risk.primaryDriver,

@@ -941,6 +941,7 @@ export type EventType =
 export interface OutcomeEvent {
   id: string
   patientId: string
+  siteId?: string
   linkedProcedureId?: string // Link back to index CathProcedure
   encounterType?: 'Inpatient Index' | 'Readmission' | 'Emergency Visit' | 'Out-of-Hospital Event'
   eventDate: string

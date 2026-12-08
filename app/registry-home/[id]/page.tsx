@@ -722,7 +722,8 @@ export default function RegistryDetailPage() {
 
 
   useEffect(() => {
-    if (id !== 'hf' && id !== 'cathlab') {
+    if (!user) return
+    if (id !== 'hf' && id !== 'cathlab' && id !== 'acs') {
       setLoading(false)
       return
     }
@@ -756,7 +757,7 @@ export default function RegistryDetailPage() {
       if (unsubVisits) unsubVisits()
       if (unsubProcedures) unsubProcedures()
     }
-  }, [id])
+  }, [id, user])
 
   const reg = useMemo(() => {
     if (id === 'cathlab') {

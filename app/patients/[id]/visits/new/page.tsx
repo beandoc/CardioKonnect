@@ -32,6 +32,7 @@ export default function NewVisitPage() {
         }
       } catch (err) {
         console.error('Failed to retrieve previous visit:', err)
+        toast.error('Could not pre-populate from previous visit')
       } finally {
         setFetching(false)
       }

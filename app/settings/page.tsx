@@ -64,6 +64,8 @@ const INITIAL_LANGUAGES: LanguageRow[] = [
 
 import { useAppUser } from '@/context/AppUserContext'
 import { SITES } from '@/lib/appConfig'
+import { getAuditLogs, getSiteSettings, saveSiteSettings } from '@/lib/firestore'
+import { toast } from 'sonner'
 
 function SettingsContent() {
   const { currentUser } = useAppUser()
@@ -119,18 +121,82 @@ function SettingsContent() {
     })
   }, [providers, adminSearch, adminStatusFilter, isKanpur])
 
-  const toggleProviderStatus = (id: string) => {
-    setProviders(prev => prev.map(p => p.id === id ? { ...p, status: p.status === 'Active' ? 'Inactive' : 'Active' } : p))
+  const toggleProviderStatus = async (id: string) => {
+    const next = providers.map(p => p.id === id ? { ...p, status: p.status === 'Active' ? 'Inactive' as const : 'Active' as const } : p)
+    setProviders(next)
+    try {
+      await saveSiteSettings({ providers: next })
+      toast.success('Provider status saved to Firestore')
+    } catch {
+      toast.error('Failed to persist provider status')
+    }
   }
 
   // Logs Tab State & Logic
   const [logs, setLogs] = useState<LogRow[]>(GENERATED_LOGS)
+  const [logsLoading, setLogsLoading] = useState(false)
   const [logsSearch, setLogsSearch] = useState('')
   const [logsTypeFilter, setLogsTypeFilter] = useState('All')
   const [logsStartDate, setLogsStartDate] = useState('')
   const [logsEndDate, setLogsEndDate] = useState('')
   const [logsRowsPerPage, setLogsRowsPerPage] = useState(10)
   const [logsCurrentPage, setLogsCurrentPage] = useState(1)
+
+  useEffect(() => {
+    if (!currentUser) return
+    let active = true
+    setLogsLoading(true)
+    Promise.all([getAuditLogs(200), getSiteSettings()])
+      .then(([auditDocs, settings]) => {
+        if (!active) return
+        setLogs(
+          auditDocs.map(a => ({
+            id: a.id,
+            type: a.action,
+            logUser: a.userId || a.uid,
+            userRole: a.entityType,
+            ipAddress: a.siteId || '—',
+            registryName: a.entityType,
+            patient: a.patientId || '—',
+            provider: a.userId || '—',
+            facility: a.siteId || '—',
+            timestamp: a.at || '',
+            reason: a.entityId || '—',
+            remarks: a.fields.length > 0 ? `${a.action} ${a.entityType} (${a.fields.slice(0, 4).join(', ')})` : `${a.action} ${a.entityType}`,
+          }))
+        )
+        if (settings?.providers && Array.isArray(settings.providers) && settings.providers.length > 0) {
+          setProviders(settings.providers)
+        }
+        if (settings?.languages && Array.isArray(settings.languages) && settings.languages.length > 0) {
+          setLanguages(settings.languages)
+        }
+      })
+      .catch(err => console.warn('Settings load failed:', err))
+      .finally(() => {
+        if (active) setLogsLoading(false)
+      })
+    return () => { active = false }
+  }, [currentUser])
+
+  const logKpis = useMemo(() => {
+    const now = Date.now()
+    const dayMs = 24 * 60 * 60 * 1000
+    let last24h = 0
+    let last7d = 0
+    let mutations = 0
+    const users = new Set<string>()
+    logs.forEach(l => {
+      if (l.logUser) users.add(l.logUser)
+      if (l.type === 'CREATE' || l.type === 'UPDATE' || l.type === 'DELETE') mutations++
+      const t = l.timestamp ? new Date(l.timestamp).getTime() : 0
+      if (t && !isNaN(t)) {
+        if (now - t <= dayMs) last24h++
+        if (now - t <= 7 * dayMs) last7d++
+      }
+    })
+    return { last24h, last7d, mutations, uniqueUsers: users.size }
+  }, [logs])
 
   const filteredLogs = useMemo(() => {
     return logs.filter(log => {
@@ -144,16 +210,15 @@ function SettingsContent() {
       const matchType = logsTypeFilter === 'All' || log.type === logsTypeFilter
 
       let matchDate = true
-      if (logsStartDate || logsEndDate) {
-        const parts = log.timestamp.split(' ')[0].split('/')
-        const logDate = new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0]))
-        if (logsStartDate) {
-          const start = new Date(logsStartDate)
-          if (logDate < start) matchDate = false
-        }
-        if (logsEndDate) {
-          const end = new Date(logsEndDate)
-          if (logDate > end) matchDate = false
+      if ((logsStartDate || logsEndDate) && log.timestamp) {
+        const logDate = new Date(log.timestamp)
+        if (!isNaN(logDate.getTime())) {
+          if (logsStartDate && logDate < new Date(logsStartDate)) matchDate = false
+          if (logsEndDate) {
+            const end = new Date(logsEndDate)
+            end.setHours(23, 59, 59, 999)
+            if (logDate > end) matchDate = false
+          }
         }
       }
 
@@ -170,12 +235,81 @@ function SettingsContent() {
   const [languages, setLanguages] = useState<LanguageRow[]>(INITIAL_LANGUAGES)
   const [langSearch, setLangSearch] = useState('')
   const [langRowsPerPage, setLangRowsPerPage] = useState(10)
+  const [langPage, setLangPage] = useState(1)
+  const [newLangName, setNewLangName] = useState('')
+  const [addingLang, setAddingLang] = useState(false)
 
   const filteredLanguages = useMemo(() => {
-    return languages.filter(l => 
+    return languages.filter(l =>
       l.name.toLowerCase().includes(langSearch.toLowerCase())
     )
   }, [languages, langSearch])
+
+  const paginatedLanguages = useMemo(() => {
+    const start = (langPage - 1) * langRowsPerPage
+    return filteredLanguages.slice(start, start + langRowsPerPage)
+  }, [filteredLanguages, langPage, langRowsPerPage])
+
+  const handleAddLanguage = async () => {
+    const trimmed = newLangName.trim()
+    if (!trimmed) return
+    const next: LanguageRow[] = [
+      ...languages,
+      { id: String(Date.now()).slice(-4), name: trimmed, patientsCount: 0 },
+    ]
+    setLanguages(next)
+    setNewLangName('')
+    setAddingLang(false)
+    try {
+      await saveSiteSettings({ languages: next })
+      toast.success(`Added language "${trimmed}"`)
+    } catch {
+      toast.error('Failed to save language')
+    }
+  }
+
+  const handleEditLanguage = async (lang: LanguageRow) => {
+    const updated = window.prompt('Rename language:', lang.name)
+    if (!updated || !updated.trim() || updated.trim() === lang.name) return
+    const next = languages.map(l => l.id === lang.id ? { ...l, name: updated.trim() } : l)
+    setLanguages(next)
+    try {
+      await saveSiteSettings({ languages: next })
+      toast.success('Language updated')
+    } catch {
+      toast.error('Failed to update language')
+    }
+  }
+
+  const handleDeleteLanguage = async (id: string) => {
+    const next = languages.filter(l => l.id !== id)
+    setLanguages(next)
+    try {
+      await saveSiteSettings({ languages: next })
+      toast.success('Language removed')
+    } catch {
+      toast.error('Failed to remove language')
+    }
+  }
+
+  const handleSaveProfile = async () => {
+    if (!currentUser) return
+    try {
+      await saveSiteSettings({
+        userProfiles: {
+          [currentUser.id]: {
+            fullName: doctorName,
+            department: doctorSubspecialty,
+            roleLabel: doctorRole,
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      })
+      toast.success('Profile preferences synced to Firestore')
+    } catch {
+      toast.error('Failed to update profile')
+    }
+  }
 
   return (
     <div className="space-y-6 animate-fade-in text-gray-300">
@@ -474,7 +608,7 @@ function SettingsContent() {
                     <Compass className="w-4 h-4 text-amber-400" /> Actions & Logs
                   </h3>
                   <div className="flex flex-col gap-2.5">
-                    <Button className="w-full justify-center">Update Profile</Button>
+                    <Button className="w-full justify-center" onClick={handleSaveProfile}>Update Profile</Button>
                     <Button variant="outline" className="w-full justify-center" onClick={() => handleTabChange('logs')}>View Activity Log</Button>
                   </div>
                   <div className="pt-2 text-[10px] text-gray-500 text-center">
@@ -610,23 +744,23 @@ function SettingsContent() {
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div className="kpi-card blue">
               <p className="text-[10px] uppercase tracking-wider text-gray-400">Total Logs</p>
-              <p className="text-2xl font-bold text-white mt-1">{filteredLogs.length}</p>
+              <p className="text-2xl font-bold text-white mt-1">{logsLoading ? '…' : filteredLogs.length}</p>
             </div>
             <div className="kpi-card emerald">
-              <p className="text-[10px] uppercase tracking-wider text-gray-400">Active</p>
-              <p className="text-2xl font-bold text-white mt-1">10</p>
+              <p className="text-[10px] uppercase tracking-wider text-gray-400">Unique Actors</p>
+              <p className="text-2xl font-bold text-white mt-1">{logsLoading ? '…' : logKpis.uniqueUsers}</p>
             </div>
             <div className="kpi-card cyan">
               <p className="text-[10px] uppercase tracking-wider text-gray-400">Last 24h</p>
-              <p className="text-2xl font-bold text-white mt-1">4</p>
+              <p className="text-2xl font-bold text-white mt-1">{logsLoading ? '…' : logKpis.last24h}</p>
             </div>
             <div className="kpi-card rose">
-              <p className="text-[10px] uppercase tracking-wider text-gray-400">Inactive</p>
-              <p className="text-2xl font-bold text-white mt-1">0</p>
+              <p className="text-[10px] uppercase tracking-wider text-gray-400">Mutations</p>
+              <p className="text-2xl font-bold text-white mt-1">{logsLoading ? '…' : logKpis.mutations}</p>
             </div>
             <div className="kpi-card violet">
               <p className="text-[10px] uppercase tracking-wider text-gray-400">Last 7 days</p>
-              <p className="text-2xl font-bold text-white mt-1">4</p>
+              <p className="text-2xl font-bold text-white mt-1">{logsLoading ? '…' : logKpis.last7d}</p>
             </div>
           </div>
 
@@ -648,12 +782,15 @@ function SettingsContent() {
                   value={logsTypeFilter}
                   onChange={e => setLogsTypeFilter(e.target.value)}
                 >
-                  <option value="All">Filter by Type</option>
-                  <option value="Consent Granted">Consent Granted</option>
-                  <option value="Consent Revoked">Consent Revoked</option>
-                  <option value="Record Created">Record Created</option>
-                  <option value="Record Updated">Record Updated</option>
-                  <option value="Data Exported">Data Exported</option>
+                  <option value="All">Filter by Action</option>
+                  <option value="CREATE">CREATE</option>
+                  <option value="UPDATE">UPDATE</option>
+                  <option value="DELETE">DELETE</option>
+                  <option value="VIEW">VIEW</option>
+                  <option value="EXPORT">EXPORT</option>
+                  <option value="IMPORT">IMPORT</option>
+                  <option value="LOGIN">LOGIN</option>
+                  <option value="LOGOUT">LOGOUT</option>
                 </select>
 
                 <div className="flex items-center gap-1.5">
@@ -786,10 +923,23 @@ function SettingsContent() {
               </div>
               <p className="text-sm text-gray-400">Manage patient interface and notification languages</p>
             </div>
-            <Button>
+            <Button onClick={() => setAddingLang(v => !v)}>
               <PlusCircle className="w-4 h-4" /> Add Language
             </Button>
           </div>
+
+          {addingLang && (
+            <div className="glass-card p-4 flex flex-wrap gap-3 items-center">
+              <input
+                className="form-input flex-1 min-w-[200px]"
+                placeholder="Enter language name (e.g., Punjabi, Malayalam)..."
+                value={newLangName}
+                onChange={e => setNewLangName(e.target.value)}
+              />
+              <Button onClick={handleAddLanguage}>Save</Button>
+              <Button variant="outline" onClick={() => { setAddingLang(false); setNewLangName('') }}>Cancel</Button>
+            </div>
+          )}
 
           {/* Filters */}
           <div className="glass-card p-4 flex flex-wrap gap-4 items-center justify-between">
@@ -817,24 +967,24 @@ function SettingsContent() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredLanguages.length === 0 ? (
+                  {paginatedLanguages.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="py-12 text-center text-gray-500">
                         No languages found.
                       </td>
                     </tr>
                   ) : (
-                    filteredLanguages.map(l => (
+                    paginatedLanguages.map(l => (
                       <tr key={l.id}>
                         <td className="font-mono text-gray-500">#{l.id}</td>
                         <td className="text-white font-medium">{l.name}</td>
                         <td className="text-gray-300 font-mono">{l.patientsCount}</td>
                         <td>
                           <div className="flex justify-end gap-2">
-                            <Button variant="outline" size="sm" className="btn-sm p-1.5">
+                            <Button variant="outline" size="sm" className="btn-sm p-1.5" onClick={() => handleEditLanguage(l)}>
                               <Edit2 className="w-3.5 h-3.5" />
                             </Button>
-                            <Button variant="outline" size="sm" className="btn-sm p-1.5 text-rose-400 hover:text-rose-300">
+                            <Button variant="outline" size="sm" className="btn-sm p-1.5 text-rose-400 hover:text-rose-300" onClick={() => handleDeleteLanguage(l.id)}>
                               <Trash2 className="w-3.5 h-3.5" />
                             </Button>
                           </div>
@@ -852,7 +1002,7 @@ function SettingsContent() {
                 <span>Rows per page:</span>
                 <select
                   value={langRowsPerPage}
-                  onChange={e => setLangRowsPerPage(Number(e.target.value))}
+                  onChange={e => { setLangRowsPerPage(Number(e.target.value)); setLangPage(1) }}
                   className="form-select bg-transparent border border-blue-500/15 rounded px-2 py-1 text-xs"
                   style={{ width: 'auto', backgroundImage: 'none', paddingRight: '0.75rem' }}
                 >
@@ -862,7 +1012,7 @@ function SettingsContent() {
                 </select>
               </div>
               <div>
-                1–{filteredLanguages.length} of {filteredLanguages.length}
+                {filteredLanguages.length === 0 ? 0 : (langPage - 1) * langRowsPerPage + 1}–{Math.min(langPage * langRowsPerPage, filteredLanguages.length)} of {filteredLanguages.length}
               </div>
             </div>
           </div>

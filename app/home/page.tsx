@@ -39,6 +39,7 @@ export default function ClinicalOverviewPage() {
   const [procedureCount, setProcedureCount] = useState<number>(0)
   const [openAlertsCount, setOpenAlertsCount] = useState<number>(0)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   useEffect(() => {
     async function loadStats() {
@@ -64,17 +65,23 @@ export default function ClinicalOverviewPage() {
           if (v) {
             if (v.ntProBNP && v.ntProBNP > 2000) dynamicAlerts.push(`ntprobnp-${p.id}-${v.id}`)
             if (v.egfr && v.egfr < 45) dynamicAlerts.push(`egfr-${p.id}-${v.id}`)
-            if (v.potassium && (v.potassium > 5.5 || v.potassium < 3.5)) dynamicAlerts.push(`potassium-${p.id}-${v.id}`)
+            if (v.potassium && v.potassium > 5.5) dynamicAlerts.push(`potassium-high-${p.id}-${v.id}`)
+            if (v.potassium && v.potassium < 3.5) dynamicAlerts.push(`potassium-low-${p.id}-${v.id}`)
           }
         })
         accessibleProcs.forEach(pr => {
           if (complicationFlags(pr).hasComplication) dynamicAlerts.push(`proc-comp-${pr.id}`)
+          if (pr.contrastVolumeMl && pr.contrastVolumeMl > 250) dynamicAlerts.push(`contrast-${pr.id}`)
+          if (pr.lesions?.some(l => l.treated && l.postTimiFlow !== undefined && l.postTimiFlow < 3)) {
+            dynamicAlerts.push(`timi-${pr.id}`)
+          }
         })
 
         const activeAlerts = dynamicAlerts.filter(id => !resolvedIds.has(id)).length
         setOpenAlertsCount(activeAlerts)
       } catch (err) {
         console.error('Failed to load clinical overview stats:', err)
+        setLoadError('Failed to load live clinical stats from Firestore.')
       } finally {
         setLoading(false)
       }
@@ -276,6 +283,11 @@ export default function ClinicalOverviewPage() {
 
   return (
     <div className="space-y-6 animate-fade-in text-gray-300 pb-12">
+      {loadError && (
+        <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs">
+          {loadError}
+        </div>
+      )}
       
       {/* ── 1. Top Executive Navigation Banner ── */}
       <div className="glass-card p-6 rounded-2xl border border-blue-500/20 relative overflow-hidden"
@@ -434,7 +446,7 @@ export default function ClinicalOverviewPage() {
                 <div className="flex items-center gap-3 text-xs text-gray-400 mt-3">
                   <span>PI: <strong className="text-white">Dr. A. Jayachandra</strong></span>
                   <span>·</span>
-                  <span>Cohort: <strong className="text-white">63 Patients</strong></span>
+                  <span>Cohort: <strong className="text-white">{loading ? '…' : `${patientCount} Patients`}</strong></span>
                 </div>
               </div>
             </div>
@@ -462,7 +474,7 @@ export default function ClinicalOverviewPage() {
                 <div className="flex items-center gap-3 text-xs text-gray-400 mt-3">
                   <span>PI: <strong className="text-white">Dr. Rajeev Chauhan</strong></span>
                   <span>·</span>
-                  <span>Procedures: <strong className="text-white">14 Interventions</strong></span>
+                  <span>Procedures: <strong className="text-white">{loading ? '…' : `${procedureCount} Interventions`}</strong></span>
                 </div>
               </div>
             </div>

@@ -1089,18 +1089,20 @@ export function summarisePopulationML(
   let icdEligibleCount = 0
   let crtEligibleCount = 0
   let totalCompleteness = 0
+  let evaluatedPatients = 0
   const missingMedCounts: Record<string, number> = {}
 
   for (const patient of patients) {
     const visits = visitsByPatient[patient.id] ?? []
     if (visits.length === 0) continue
+    evaluatedPatients++
 
     const latest = [...visits].sort((a, b) =>
       new Date(b.visitDate).getTime() - new Date(a.visitDate).getTime()
     )[0]
 
     const risk = computeMLRiskProfile(patient, latest, visits)
-    if (risk.riskCategory === 'High' || risk.riskCategory === 'Very High') highRiskCount++
+    if (!risk.insufficientData && (risk.riskCategory === 'High' || risk.riskCategory === 'Very High')) highRiskCount++
 
     const gdmt = evaluateGDMT(patient, latest)
     if (gdmt.pillars.some(p => p.status === 'missing')) {
@@ -1147,8 +1149,8 @@ export function summarisePopulationML(
     unticoagulatedAFCount,
     icdEligibleCount,
     crtEligibleCount,
-    avgDataCompleteness: patients.length > 0
-      ? Math.round(totalCompleteness / patients.length)
+    avgDataCompleteness: evaluatedPatients > 0
+      ? Math.round(totalCompleteness / evaluatedPatients)
       : 0,
     topMissingMedication,
   }

@@ -128,8 +128,9 @@ export default function DEOPortalPage() {
   }
 
   useEffect(() => {
+    if (!currentUser) return
     loadData()
-  }, [])
+  }, [currentUser])
 
   // Processed Patient Rows with Completeness
   const processedPatients = useMemo(() => {
@@ -448,6 +449,19 @@ export default function DEOPortalPage() {
       await addVisit(encounterPatientId, encounterForm as VisitInput)
       toast.success('Clinical encounter logged successfully!', { id: toastId })
       setEncounterPatientId('')
+      setEncounterForm({
+        visitDate: new Date().toISOString().split('T')[0],
+        visitType: 'OPD',
+        oedema: 'None',
+        nyha: 'II',
+        rhythm: 'Sinus',
+        bbb: '',
+        raasi: { prescribed: '' },
+        betaBlocker: { prescribed: '' },
+        mra: { prescribed: '' },
+        sglt2i: { prescribed: '' },
+        diuretic: { prescribed: '' },
+      })
       await loadData()
       setActiveTab('worklist')
     } catch (err) {
@@ -474,7 +488,9 @@ export default function DEOPortalPage() {
                   Operator Desk
                 </span>
               </div>
-              <p className="text-xs text-gray-400">AICTS Pune · Cardiac Registry Data Capture & Completeness Workstation</p>
+              <p className="text-xs text-gray-400">
+                {currentUser?.siteId === 'KANPUR_APEX' ? 'Kanpur Cardiac Apex Hospital' : 'AICTS Pune'} · Cardiac Registry Data Capture &amp; Completeness Workstation
+              </p>
             </div>
           </div>
 
@@ -498,25 +514,6 @@ export default function DEOPortalPage() {
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Sync Firestore
-          </button>
-
-          <Link
-            href="/"
-            onClick={() => localStorage.setItem('cardiokonnect_role', 'doctor')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl btn-outline text-xs font-semibold"
-          >
-            <Stethoscope className="w-3.5 h-3.5" />
-            Switch to Doctor View
-            <ArrowUpRight className="w-3 h-3 opacity-70" />
-          </Link>
-
-          <button
-            type="button"
-            onClick={() => logout()}
-            className="p-2 rounded-xl text-red-400 hover:bg-red-500/10 border border-red-500/20 transition-all cursor-pointer"
-            title="Logout"
-          >
-            <LogOut className="w-4 h-4" />
           </button>
         </div>
       </header>

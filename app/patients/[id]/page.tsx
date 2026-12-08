@@ -145,9 +145,13 @@ export default function PatientDetailPage() {
 
   const handleDeleteVisit = async (visitId: string) => {
     if (!confirm('Delete this visit record?')) return
-    await deleteVisit(id, visitId)
-    toast.success('Visit deleted')
-    load()
+    try {
+      await deleteVisit(id, visitId)
+      toast.success('Visit deleted')
+      load()
+    } catch (err: any) {
+      toast.error('Failed to delete visit: ' + (err?.message || 'Unknown error'))
+    }
   }
 
   const handleDeleteProcedure = async (procedureId: string) => {
@@ -244,7 +248,7 @@ export default function PatientDetailPage() {
           nonInvasiveVentilation: eventNIV,
           invasiveMechanicalVentilation: eventVent,
         },
-        adjudicated: eventAdjudicated && eventAdjudicationStatus !== 'Pending Review',
+        adjudicated: eventAdjudicationStatus !== 'Pending Review',
         adjudicationStatus: eventAdjudicationStatus,
         adjudicatedBy: eventAdjudicator || undefined
       }
@@ -1881,9 +1885,14 @@ export default function PatientDetailPage() {
                         <p className="text-[11px] text-gray-300">
                           {complicationLabels(comp).join(' · ')}
                         </p>
-                        {(proc.complications as any)?.complicationNotes && (
-                          <p className="text-[10px] text-gray-400 mt-1 italic">&quot;{(proc.complications as any).complicationNotes}&quot;</p>
-                        )}
+                        {(() => {
+                          const notes = Array.isArray(proc.complications)
+                            ? proc.complications.map(c => c.notes).filter(Boolean).join('; ')
+                            : (proc.complications as any)?.complicationNotes
+                          return notes ? (
+                            <p className="text-[10px] text-gray-400 mt-1 italic">&quot;{notes}&quot;</p>
+                          ) : null
+                        })()}
                       </div>
                     )}
                   </div>

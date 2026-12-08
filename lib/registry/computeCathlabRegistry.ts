@@ -13,7 +13,9 @@ export function computeCathlabRegistry(procedures: CathProcedure[], patients?: P
     const newThisMonth = procedures.filter(p => p.createdAt && new Date(p.createdAt) >= startOfMonth).length
 
     // Interventional metrics
-    const pciProcedures = procedures.filter(p => p.procedureType !== 'Diagnostic Coronary Angiography')
+    const pciProcedures = procedures.filter(
+      p => p.procedureType !== 'Diagnostic Coronary Angiography' && p.procedureType !== 'Coronary Angiography (Diagnostic)'
+    )
     const allTreatedLesions = pciProcedures.flatMap(p => (p.lesions || []).filter(l => l.treatmentStrategy !== 'Medical Therapy'))
     
     // Strict Angiographic Success: TIMI 3 flow + residual stenosis < 20% with NO in-lab MACE

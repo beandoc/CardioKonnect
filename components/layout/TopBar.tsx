@@ -65,11 +65,13 @@ export default function TopBar({ sidebarOpen = true, onToggleSidebar }: TopBarPr
   const [time, setTime] = useState<Date | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [switcherOpen, setSwitcherOpen] = useState(false)
+  const [isLightTheme, setIsLightTheme] = useState(false)
   const switcherRef = useRef<HTMLDivElement>(null)
   const { user, logout } = useAppUser()
 
   useEffect(() => {
     setTime(new Date())
+    setIsLightTheme(document.body.classList.contains('light'))
     const t = setInterval(() => setTime(new Date()), 1000)
     return () => clearInterval(t)
   }, [])
@@ -166,13 +168,13 @@ export default function TopBar({ sidebarOpen = true, onToggleSidebar }: TopBarPr
         <button
           onClick={() => {
             const isLight = document.body.classList.toggle('light')
+            setIsLightTheme(isLight)
             localStorage.setItem('theme', isLight ? 'light' : 'dark')
           }}
           className="w-9 h-9 rounded-xl flex items-center justify-center btn-ghost"
           title="Toggle Theme"
         >
-          <Sun className="w-4 h-4 hidden body.light:block text-amber-400" />
-          <Moon className="w-4 h-4 block body.light:hidden" />
+          {isLightTheme ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
         </button>
 
         {/* Notifications */}
@@ -250,7 +252,9 @@ export default function TopBar({ sidebarOpen = true, onToggleSidebar }: TopBarPr
                   <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[11px]">
                     <span className="text-gray-400">Assigned Registry:</span>
                     <span className="font-medium text-blue-300">
-                      {user?.siteId === 'KANPUR_APEX' ? 'Cath Lab & Interventional PCI' : 'Heart Failure & Cardiology'}
+                      {user?.registryAccess?.length
+                        ? user.registryAccess.map(r => r === 'hf' ? 'HF' : r === 'cathlab' ? 'Cath Lab' : r.toUpperCase()).join(' · ')
+                        : (user?.siteId === 'KANPUR_APEX' ? 'Cath Lab & Interventional PCI' : 'Heart Failure & Cardiology')}
                     </span>
                   </div>
 

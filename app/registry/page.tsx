@@ -370,7 +370,7 @@ export default function RegistryPage() {
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="text-center py-16">
+                  <td colSpan={10} className="text-center py-16">
                     <Database className="w-10 h-10 mx-auto mb-3" style={{ color: 'rgba(59,130,246,0.2)' }} />
                     <p className="text-sm" style={{ color: 'rgba(148,163,184,0.5)' }}>No fields found</p>
                     <p className="text-xs mt-1" style={{ color: 'rgba(148,163,184,0.3)' }}>

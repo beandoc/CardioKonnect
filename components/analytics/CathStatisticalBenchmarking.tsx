@@ -97,7 +97,7 @@ export default function CathStatisticalBenchmarking({ procedures }: Props) {
     return procedures.reduce((acc, p) => {
       let risk = 0.015 // baseline 1.5%
       if (p.clinicalIndication === 'STEMI') risk += 0.035
-      if (p.clinicalIndication === 'Cardiogenic Shock') risk += 0.25
+      if (p.clinicalIndication === 'Cardiogenic Shock' || p.clinicalIndication === 'Shock') risk += 0.25
       if (p.accessSite.includes('Femoral')) risk += 0.01
       return acc + risk
     }, 0)

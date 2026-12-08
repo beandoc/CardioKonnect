@@ -50,6 +50,7 @@ export default function ProceduralAuditPage() {
   const [isProcModalOpen, setIsProcModalOpen] = useState(false)
   const [selectedProc, setSelectedProc] = useState<CathProcedure | null>(null)
   const [selectedProcPatient, setSelectedProcPatient] = useState<Patient | null>(null)
+  const [targetPatientId, setTargetPatientId] = useState<string>('')
 
   const { currentUser } = useAppUser()
 
@@ -185,18 +186,36 @@ export default function ProceduralAuditPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {patients.length > 0 && (
-            <button
-              onClick={() => {
-                setSelectedProc(null)
-                setSelectedProcPatient(patients[0])
-                setIsProcModalOpen(true)
-              }}
-              className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-md transition-all"
-            >
-              <Plus className="w-4 h-4" /> Log Cath Procedure
-            </button>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={targetPatientId}
+                onChange={(e) => setTargetPatientId(e.target.value)}
+                aria-label="Select patient for procedure"
+                className="text-xs px-2.5 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-gray-200 focus:outline-none focus:border-amber-400"
+              >
+                <option value="">Select patient…</option>
+                {patients.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.firstName} {p.lastName} ({p.mrn || p.id.slice(0, 6)})
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={() => {
+                  const chosen = patients.find(p => p.id === targetPatientId)
+                  if (!chosen) return
+                  setSelectedProc(null)
+                  setSelectedProcPatient(chosen)
+                  setIsProcModalOpen(true)
+                }}
+                disabled={!targetPatientId}
+                className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-md transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Plus className="w-4 h-4" /> Log Cath Procedure
+              </button>
+            </div>
           )}
           <Link href="/patients/new">
             <Button size="sm" variant="outline" className="text-xs border-white/15">

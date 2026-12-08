@@ -21,6 +21,7 @@ import type { Patient } from './types'
  */
 export function canAccessRegistry(user: AppUser | null, registryId: string): boolean {
   if (!user) return false
+  if (user.role === 'SuperAdmin') return true
   // RegistryOwner with global access (DR_JAYACHANDRA has all registries in access list)
   if (user.registryAccess.includes(registryId)) return true
   return false
