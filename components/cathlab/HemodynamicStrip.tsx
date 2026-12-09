@@ -175,6 +175,7 @@ export default function HemodynamicStrip({ phase, progress, clock }: Hemodynamic
       <div ref={wrapRef} className="absolute inset-0">
         <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       </div>
+      <span className="pointer-events-none absolute z-10 right-2 bottom-1 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-amber-300">SYNTHETIC WAVEFORM · NOT PATIENT DATA</span>
     </div>
   )
 }

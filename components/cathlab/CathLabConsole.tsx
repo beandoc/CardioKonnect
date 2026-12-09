@@ -74,7 +74,7 @@ export default function CathLabConsole({
             title="Radiation indicator"
           >
             <span className={`w-1.5 h-1.5 rounded-full ${xrayActive ? 'bg-black animate-pulse' : 'bg-neutral-600'}`} />
-            X-RAY
+            SIMULATED X-RAY
           </span>
           <span className="text-[11px] font-semibold text-neutral-300 tracking-wide whitespace-nowrap">
             {system === 'right' ? 'RCA · JR4 6F' : 'LCA · EBU 3.5 6F'}
@@ -112,7 +112,7 @@ export default function CathLabConsole({
             <FluoroMonitor
               {...common}
               role="reference"
-              title="PRE-PCI · DIAGNOSTIC"
+              title="PRE-PCI · SIMULATION"
               phase="pre"
               progress={0}
               xrayActive={false}
@@ -122,7 +122,7 @@ export default function CathLabConsole({
             <FluoroMonitor
               {...common}
               role="live"
-              title="LIVE"
+              title="SIMULATION"
               phase={phase}
               progress={progress}
               xrayActive={xrayActive}
@@ -135,7 +135,7 @@ export default function CathLabConsole({
             <FluoroMonitor
               {...common}
               role="reference"
-              title="POST-PCI · FINAL"
+              title="POST-PCI · SIMULATION"
               phase="post"
               progress={1}
               xrayActive={false}
@@ -145,7 +145,7 @@ export default function CathLabConsole({
             <FluoroMonitor
               {...common}
               role="reference"
-              title="REFERENCE · PRE-PCI"
+              title="SIMULATED · PRE-PCI"
               phase="pre"
               progress={0}
               xrayActive={false}
@@ -155,7 +155,7 @@ export default function CathLabConsole({
         </div>
       </div>
 
-      {/* Hemodynamic monitor */}
+      {/* Synthetic teaching waveform, not a patient measurement */}
       <div className="h-[118px] border-t border-neutral-800">
         <HemodynamicStrip
           phase={splitView ? 'post' : phase}

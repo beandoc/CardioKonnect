@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildPatientExplanation,
-  estimateFlowPercent,
   parseCathReportText,
 } from '@/lib/cathlabSimulator'
 
@@ -28,17 +27,40 @@ describe('cathlabSimulator', () => {
     expect(lesions[1].postStenosisPct).toBe(10)
   })
 
-  it('estimates pre and post coronary flow percentages accurately', () => {
-    expect(estimateFlowPercent(100, 0)).toBe(0)
-    expect(estimateFlowPercent(90, 1)).toBeLessThan(20)
-    expect(estimateFlowPercent(0, 3)).toBe(100)
-  })
-
-  it('builds plain-language patient explanations', () => {
+  it('separates a possible plan from an unverified outcome', () => {
     const [lesion] = parseCathReportText('LAD proximal 90% stenosis, TIMI 1 -> 3, 3.0x24 DES, post 0%')
-    const explanation = buildPatientExplanation(lesion)
-    expect(explanation).toContain('90% blockage')
-    expect(explanation).toContain('3 × 24 mm DES')
-    expect(explanation).toContain('TIMI 3')
+    expect(buildPatientExplanation(lesion, 'planned')).toContain('may pass a wire')
+    expect(buildPatientExplanation(lesion, 'after', false)).toContain('not a verified result')
+  })
+})
+
+describe('report text ↔ simulation', () => {
+  it('writes every preset as report text that parses back to the same lesions', async () => {
+    const { CLINICAL_PRESETS, lesionsToReportText, parseCathReportText } = await import('@/lib/cathlabSimulator')
+    for (const preset of CLINICAL_PRESETS) {
+      const text = lesionsToReportText(preset.report.lesions)
+      const parsed = parseCathReportText(text)
+      expect(parsed.length, `${preset.id}: ${text}`).toBe(preset.report.lesions.length)
+      preset.report.lesions.forEach((l, i) => {
+        const p = parsed[i]
+        const pick = (x: typeof l) => ({
+          segmentNumber: x.segmentNumber,
+          pre: x.preStenosisPct,
+          post: x.postStenosisPct,
+          preTimi: x.preTimiFlow,
+          postTimi: x.postTimiFlow,
+          calcification: x.calcification,
+          thrombus: x.thrombus,
+          cto: x.cto,
+          bifurcation: x.bifurcation,
+          treated: x.treated,
+          stentType: x.stentType,
+          diameter: x.stentDiameterMm,
+          length: x.stentLengthMm,
+          atm: x.deploymentPressureAtm,
+        })
+        expect(pick(p), `${preset.id} lesion ${i + 1}: ${text}`).toEqual(pick(l))
+      })
+    }
   })
 })

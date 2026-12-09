@@ -63,6 +63,32 @@ describe('fluoroScene', () => {
     expect(slow.arrival[distal][3]).toBeGreaterThan(normal.arrival[distal][3] * 2)
   })
 
+  it('shows limited flow beyond a stenosis before PCI and restores it after the stent', () => {
+    const tree = getCoronaryTree()
+    const mid = tree.segmentBranch.get(7)!
+    const distal = tree.segmentBranch.get(8)!
+    const L = lesion({ preStenosisPct: 85, preTimiFlow: 2, postStenosisPct: 0, postTimiFlow: 3 })
+    const pre = computeFlow(tree, new Map([[7, lesionDynamicAt(L, 'pre', 0, true)]]))
+    const post = computeFlow(tree, new Map([[7, lesionDynamicAt(L, 'post', 1, true)]]))
+    const last = pre.lumen[mid].length - 1
+
+    // proximal to the lesion nothing changes
+    expect(pre.maxDensity[mid][0]).toBe(post.maxDensity[mid][0])
+    // beyond it, pre-PCI contrast is diluted, late, smeared and the vessel underfilled
+    expect(pre.maxDensity[distal][4]).toBeLessThan(0.7 * post.maxDensity[distal][4])
+    expect(pre.arrival[distal][4]).toBeGreaterThan(1.6 * post.arrival[distal][4])
+    expect(pre.ramp[distal][4]).toBeGreaterThan(post.ramp[distal][4])
+    expect(pre.lumen[distal][4]).toBeLessThan(0.85 * post.lumen[distal][4])
+    expect(pre.timi[mid][last]).toBe(2)
+    expect(post.timi[distal][4]).toBe(3)
+
+    // TIMI 1: contrast penetrates the lesion but never fills the distal bed
+    const t1 = computeFlow(tree, new Map([[7, lesionDynamicAt(lesion({ preTimiFlow: 1 }), 'pre', 0, true)]]))
+    expect(Number.isFinite(t1.arrival[mid][last])).toBe(true)
+    const apical = t1.arrival[distal]
+    expect(Number.isFinite(apical[apical.length - 1])).toBe(false)
+  })
+
   it('fills then washes out contrast during an injection', () => {
     const inj = (t: number) => ({ tSince: t, duration: 2.5, strength: 1 })
     expect(contrastDensity(0.5, 1, inj(0.2))).toBe(0)

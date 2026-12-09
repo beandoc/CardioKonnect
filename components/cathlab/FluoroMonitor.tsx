@@ -198,7 +198,8 @@ export default function FluoroMonitor(props: FluoroMonitorProps) {
       if (phase === 'balloon' && prog >= BALLOON_TIMELINE.deflateEnd) {
         if (checkStart === null) checkStart = now
       } else checkStart = null
-      const tPhase = now - phaseStart
+      // Stored cine runs loop on the wall clock so that side-by-side pre/post runs stay frame-locked
+      const tPhase = role === 'reference' && (phase === 'pre' || phase === 'post') ? now : now - phaseStart
       const tCheck = checkStart === null ? null : (now - checkStart) % 6
       const isCine = phase === 'pre' || phase === 'post'
 
@@ -368,11 +369,13 @@ export default function FluoroMonitor(props: FluoroMonitorProps) {
         const ar = flow.arrival[bi]
         const md = flow.maxDensity[bi]
         const hz = flow.haze[bi]
+        const rp = flow.ramp[bi]
+        const ti = flow.timi[bi]
         const n = br.points.length
         const dens = new Array<number>(n)
         let any = false
         for (let i = 0; i < n; i++) {
-          dens[i] = contrastDensity(ar[i], md[i], inj) * hz[i]
+          dens[i] = contrastDensity(ar[i], md[i], inj, rp[i]) * hz[i]
           if (dens[i] > 0.012) any = true
         }
         const L = br.isTwig ? undefined : dyn.get(br.segmentNumber)
@@ -457,8 +460,8 @@ export default function FluoroMonitor(props: FluoroMonitorProps) {
           }
         }
 
-        // Subtle capillary-phase Myocardial Blush around perfused distal vessels
-        if (dens[n - 1] > 0.35 && !br.isTwig) {
+        // Capillary-phase myocardial blush only where the distal bed is normally perfused (TIMI 3)
+        if (dens[n - 1] > 0.35 && !br.isTwig && ti[n - 1] === 3) {
           const tip = pts[n - 1]
           const blushR = (0.38 + 0.22 * dens[n - 1]) * ppu
           const bg = lctx.createRadialGradient(tip[0], tip[1], 0, tip[0], tip[1], blushR)

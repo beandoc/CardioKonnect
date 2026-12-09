@@ -32,8 +32,8 @@ import {
   CLINICAL_PRESETS,
   buildPatientExplanation,
   cathProcedureToVirtualReport,
-  estimateFlowPercent,
   getSegmentMeta,
+  lesionsToReportText,
   parseCathReportText,
   type AngioProjection,
   type SimulationPhase,
@@ -44,6 +44,7 @@ import {
 import CoronaryAngio3DCanvas from '@/components/cathlab/CoronaryAngio3DCanvas'
 import CathLabConsole from '@/components/cathlab/CathLabConsole'
 import PciWalkthrough from '@/components/cathlab/PciWalkthrough'
+import HeartTerritoryMap from '@/components/cathlab/HeartTerritoryMap'
 import { pickTargetLesion } from '@/components/cathlab/FluoroMonitor'
 import { CONSOLE_PLAYBACK_S, buildPciSteps, stateToTimeline, timelineToState } from '@/lib/fluoroScene'
 import Button from '@/components/ui/Button'
@@ -52,7 +53,7 @@ const PHASE_LABELS: { id: SimulationPhase; label: string; short: string }[] = [
   { id: 'pre', label: '1. Pre-Procedure (Baseline)', short: 'Pre-PCI' },
   { id: 'wire', label: '2. Guidewire Crossing', short: 'Wire' },
   { id: 'balloon', label: '3. Balloon & Stent Expansion', short: 'Stenting' },
-  { id: 'post', label: '4. Post-Procedure Flow', short: 'Post-PCI' },
+  { id: 'post', label: '4. Possible Post-PCI View', short: 'Post-PCI' },
 ]
 
 function VirtualCathlabContent() {
@@ -71,12 +72,15 @@ function VirtualCathlabContent() {
   // Simulation report state
   const initialPreset = (paramPreset && CLINICAL_PRESETS.find(p => p.id === paramPreset)) || CLINICAL_PRESETS[1]
   const [report, setReport] = useState<VirtualCathReport>(initialPreset.report)
+  const [reportSource, setReportSource] = useState<'demo' | 'entered' | 'record'>('demo')
+  const [counsellingStage, setCounsellingStage] = useState<'planned' | 'after'>('planned')
   const [selectedLesionId, setSelectedLesionId] = useState<string | null>(initialPreset.report.lesions[0]?.id || null)
 
   // Quick report text parser state
-  const [reportText, setReportText] = useState<string>(
-    'LAD mid 85% stenosis, TIMI 2 flow, stented with 3.0 x 22 mm DES, post 0%, TIMI 3 flow.\nRCA mid 90% calcified stenosis, TIMI 1 flow, stented with 3.5 x 24 mm DES, post 5%, TIMI 3 flow.'
-  )
+  const [reportText, setReportText] = useState<string>(() => lesionsToReportText(initialPreset.report.lesions))
+  // The report box mirrors whichever case is loaded (preset, record or builder edits),
+  // except right after the text itself was parsed, so the user's wording is kept.
+  const keepTypedTextRef = useRef(false)
   const [inputTab, setInputTab] = useState<'paste' | 'builder' | 'patient'>('paste')
 
   // 3D Viewport & Animation state
@@ -166,6 +170,7 @@ function VirtualCathlabContent() {
               setSelectedLesionId(vr.lesions[0].id)
               setSelectedRecordKey(foundProc.id)
               setInputTab('patient')
+              setReportSource('record')
             }
           }
         } else if (paramPatientId) {
@@ -178,6 +183,7 @@ function VirtualCathlabContent() {
               setSelectedLesionId(vr.lesions[0].id)
               setSelectedRecordKey(foundProc.id)
               setInputTab('patient')
+              setReportSource('record')
             }
           }
         }
@@ -249,6 +255,14 @@ function VirtualCathlabContent() {
     setIsPlaying(true)
   }
 
+  useEffect(() => {
+    if (keepTypedTextRef.current) {
+      keepTypedTextRef.current = false
+      return
+    }
+    setReportText(lesionsToReportText(report.lesions))
+  }, [report.lesions])
+
   const handleParseReport = () => {
     const parsed = parseCathReportText(reportText)
     if (parsed.length === 0) {
@@ -257,6 +271,7 @@ function VirtualCathlabContent() {
       )
       return
     }
+    keepTypedTextRef.current = true
     setReport(prev => ({
       ...prev,
       patientName: prev.patientName.startsWith('Demo') ? 'Custom Cath/PCI Report' : prev.patientName,
@@ -264,6 +279,8 @@ function VirtualCathlabContent() {
       lesions: parsed,
     }))
     setSelectedLesionId(parsed[0].id)
+    setReportSource('entered')
+    setCounsellingStage('planned')
     setPhase('pre')
     setInterventionProgress(0)
     toast.success(`Generated 3D simulation for ${parsed.length} coronary lesion${parsed.length > 1 ? 's' : ''}.`)
@@ -279,6 +296,8 @@ function VirtualCathlabContent() {
       toast.warning('This procedure has no lesion records logged yet. Add lesions in the Builder tab.')
     }
     setReport(vr)
+    setReportSource('record')
+    setCounsellingStage('after')
     setSelectedLesionId(vr.lesions[0]?.id || null)
     setPhase('pre')
     setInterventionProgress(0)
@@ -286,6 +305,7 @@ function VirtualCathlabContent() {
   }
 
   const handleAddLesion = () => {
+    setReportSource('entered')
     const newLesion: VirtualCathLesion = {
       id: `lesion-${Date.now()}`,
       segmentNumber: 6,
@@ -311,6 +331,7 @@ function VirtualCathlabContent() {
   }
 
   const updateLesion = (id: string, patch: Partial<VirtualCathLesion>) => {
+    setReportSource('entered')
     setReport(prev => ({
       ...prev,
       lesions: prev.lesions.map(l => {
@@ -330,6 +351,7 @@ function VirtualCathlabContent() {
   }
 
   const removeLesion = (id: string) => {
+    setReportSource('entered')
     setReport(prev => {
       const next = prev.lesions.filter(l => l.id !== id)
       if (selectedLesionId === id) setSelectedLesionId(next[0]?.id || null)
@@ -375,25 +397,12 @@ function VirtualCathlabContent() {
   }
 
   const summaryStats = useMemo(() => {
-    if (report.lesions.length === 0) {
-      return {
-        preFlowAvg: 100,
-        postFlowAvg: 100,
-        maxPreStenosis: 0,
-        minPostStenosis: 0,
-        stentCount: 0,
-      }
-    }
-    const preFlows = report.lesions.map(l => estimateFlowPercent(l.preStenosisPct, l.preTimiFlow))
-    const postFlows = report.lesions.map(l => estimateFlowPercent(l.postStenosisPct, l.postTimiFlow))
+    const knownNarrowings = report.lesions.filter(l => reportSource === 'demo' || l.preStenosisRecorded).map(l => l.preStenosisPct)
     return {
-      preFlowAvg: Math.round(preFlows.reduce((a, b) => a + b, 0) / preFlows.length),
-      postFlowAvg: Math.round(postFlows.reduce((a, b) => a + b, 0) / postFlows.length),
-      maxPreStenosis: Math.max(...report.lesions.map(l => l.preStenosisPct)),
-      minPostStenosis: Math.min(...report.lesions.map(l => l.postStenosisPct)),
+      maxPreStenosis: knownNarrowings.length ? Math.max(...knownNarrowings) : null,
       stentCount: report.lesions.filter(l => l.treated && (l.stentType === 'DES' || l.stentType === 'BMS')).length,
     }
-  }, [report.lesions])
+  }, [report.lesions, reportSource])
 
   return (
     <div className="space-y-4">
@@ -493,6 +502,22 @@ function VirtualCathlabContent() {
         </div>
       </div>
 
+      <div className="rounded-2xl border border-amber-500/25 bg-slate-900/80 p-4 space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-white">Counselling moment</span>
+          <button onClick={() => setCounsellingStage('planned')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${counsellingStage === 'planned' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>Before procedure · possible plan</button>
+          <button onClick={() => setCounsellingStage('after')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${counsellingStage === 'after' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'}`}>After procedure · findings</button>
+          <span className="ml-auto text-[11px] text-amber-200">{reportSource === 'record' ? 'Loaded clinical record' : reportSource === 'demo' ? 'Demonstration case' : 'Entered text · verify against source'}</span>
+        </div>
+        <p className="text-xs text-slate-300">
+          {counsellingStage === 'planned'
+            ? 'The artery and treatment shown are possibilities for discussion. Angiography and the cardiologist determine the actual findings and treatment; a stent is not guaranteed.'
+            : reportSource === 'record'
+              ? 'Review the source procedure report before explaining the result. This visual reconstruction is illustrative, and missing measurements must not be interpreted as normal.'
+              : 'This is an illustrative outcome, not a verified result for a patient. Use a completed procedure report for actual findings.'}
+        </p>
+      </div>
+
       {/* ── Main Grid: Left Report/Builder + Right 3D Viewport ── */}
       <div className={`grid gap-4 ${patientViewMode ? 'grid-cols-1' : 'grid-cols-1 xl:grid-cols-12'}`}>
         {/* Left Panel: Cath/PCI Report Input (hidden in Patient Education Mode) */}
@@ -513,6 +538,8 @@ function VirtualCathlabContent() {
                     key={preset.id}
                     onClick={() => {
                       setReport(preset.report)
+                      setReportSource('demo')
+                      setCounsellingStage('planned')
                       setSelectedLesionId(preset.report.lesions[0]?.id || null)
                       setPhase('pre')
                       setInterventionProgress(0)
@@ -877,7 +904,7 @@ function VirtualCathlabContent() {
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/70 border border-white/10 rounded-xl px-3 py-2">
                 <span className="text-[11px] font-semibold text-sky-300 flex items-center gap-1.5">
                   <Columns2 className="w-3.5 h-3.5" />
-                  Side-by-Side Pre-PCI vs. Post-PCI Coronary Flow Comparison
+                  Illustrative Before and After Coronary Comparison
                 </span>
                 <div className="flex flex-wrap gap-1">
                   {ANGIO_PROJECTIONS.map(proj => (
@@ -914,7 +941,7 @@ function VirtualCathlabContent() {
                       PRE-PROCEDURE (Baseline)
                     </p>
                     <p className="text-[10px] text-rose-300/90 font-mono">
-                      Est. Flow: {summaryStats.preFlowAvg}% • Max Stenosis: {summaryStats.maxPreStenosis}%
+                      {summaryStats.maxPreStenosis == null ? 'Narrowing not recorded' : `Max listed narrowing: ${summaryStats.maxPreStenosis}%`}
                     </p>
                   </div>
                 </div>
@@ -933,10 +960,10 @@ function VirtualCathlabContent() {
                   />
                   <div className="pointer-events-none absolute top-3 left-3 px-3 py-1.5 rounded-xl bg-emerald-950/90 border border-emerald-500/40 backdrop-blur-md">
                     <p className="text-[11px] font-bold text-emerald-200 uppercase tracking-wide">
-                      POST-PROCEDURE (Stented — TIMI 3)
+                      {counsellingStage === 'planned' ? 'POSSIBLE RESULT · SIMULATION' : 'AFTER PROCEDURE · ILLUSTRATION'}
                     </p>
                     <p className="text-[10px] text-emerald-300/90 font-mono">
-                      Flow Restored: {summaryStats.postFlowAvg}% • {summaryStats.stentCount} Stents Deployed
+                      {counsellingStage === 'planned' ? 'Possible treatment' : 'Review recorded result'} · {summaryStats.stentCount} depicted stent{summaryStats.stentCount === 1 ? '' : 's'}
                     </p>
                   </div>
                 </div>
@@ -981,17 +1008,15 @@ function VirtualCathlabContent() {
                   </div>
                   <div className="h-7 w-px bg-white/10" />
                   <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-400">Est. Flow</p>
+                    <p className="text-[10px] uppercase tracking-wider text-slate-400">Narrowing</p>
                     <p className="text-xs font-bold font-mono">
-                      <span className="text-rose-400">{summaryStats.preFlowAvg}%</span>
-                      <span className="text-slate-500 mx-1">→</span>
-                      <span className="text-emerald-400">{summaryStats.postFlowAvg}%</span>
+                      <span className="text-rose-400">{summaryStats.maxPreStenosis == null ? 'Not recorded' : `Up to ${summaryStats.maxPreStenosis}% listed`}</span>
                     </p>
                   </div>
                   <div className="hidden md:block h-7 w-px bg-white/10" />
                   <div className="hidden md:block">
                     <p className="text-[10px] uppercase tracking-wider text-slate-400">Stents</p>
-                    <p className="text-xs font-bold text-sky-300 font-mono">{summaryStats.stentCount} Deployed</p>
+                    <p className="text-xs font-bold text-sky-300 font-mono">{summaryStats.stentCount} depicted</p>
                   </div>
                 </div>
 
@@ -1011,7 +1036,7 @@ function VirtualCathlabContent() {
                       phase === 'post' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    Post-PCI (Restored)
+                    {counsellingStage === 'planned' ? 'Possible result' : 'After PCI'}
                   </button>
                 </div>
               </div>
@@ -1079,32 +1104,52 @@ function VirtualCathlabContent() {
             </div>
           )}
 
-          {/* ── Patient-Friendly Before/After Summary Cards ── */}
+          <HeartTerritoryMap
+            lesion={activeLesion}
+            lesions={report.lesions}
+            dominance={report.dominance}
+            phase={phase}
+            progress={interventionProgress}
+          />
+
+          <section className="grid gap-2 sm:grid-cols-3" aria-label="Counselling prompts">
+            {(counsellingStage === 'planned' ? [
+              ['Why consider PCI?', 'The cardiologist should explain the expected benefit for this patient, such as symptom relief or urgent restoration of supply during a heart attack.'],
+              ['What might change?', 'Angiography may show a different artery or no suitable PCI target. Treatment may be medicines, PCI, or surgical review. The stent type and size are decided in the lab.'],
+              ['What should be discussed?', 'Review patient-specific bleeding, contrast, kidney, allergy and procedural risks, available alternatives, and the need for medicines after a stent.'],
+            ] : [
+              ['What was found?', 'Confirm the culprit artery, actual narrowing, flow grade, and whether other lesions remain in the signed procedure report.'],
+              ['What was done?', 'Confirm balloons, stents, final angiogram, and any complications from the actual procedure record.'],
+              ['What happens next?', 'Review the clinician’s medication and follow-up plan, access-site advice, symptoms requiring urgent help, and heart function imaging.'],
+            ]).map(([title, body]) => (
+              <div key={title} className="rounded-xl border border-white/10 bg-slate-900/80 p-3">
+                <h3 className="text-xs font-bold text-white">{title}</h3>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-300">{body}</p>
+              </div>
+            ))}
+          </section>
+
+          {/* ── Clinician-led counselling summary ── */}
           <div className="bg-slate-900/80 border border-white/10 rounded-2xl p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white flex items-center gap-2">
                   <Activity className="w-4 h-4 text-emerald-400" />
-                  Patient Visualization Summary — {report.patientName}
+                  {counsellingStage === 'planned' ? 'Possible plan' : 'Procedure explanation'} — {report.patientName}
                 </h2>
                 <p className="text-[11px] text-slate-400">
                   {report.indication} • {report.accessSite} Access
                 </p>
               </div>
-              <span className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold self-start sm:self-auto">
-                Flow Restored: {summaryStats.preFlowAvg}% → {summaryStats.postFlowAvg}%
-              </span>
+              <span className="text-[11px] px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-200 border border-amber-500/30 font-semibold self-start sm:self-auto">{counsellingStage === 'planned' ? 'Hypothetical sequence' : reportSource === 'record' ? 'Check source report' : 'Illustrative outcome'}</span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {report.lesions.map(lesion => {
-                const preFlow = estimateFlowPercent(lesion.preStenosisPct, lesion.preTimiFlow)
-                const postFlow = estimateFlowPercent(lesion.postStenosisPct, lesion.postTimiFlow)
-                return (
-                  <div
+              {report.lesions.map(lesion => (
+                  <button type="button"
                     key={lesion.id}
                     onClick={() => setSelectedLesionId(lesion.id)}
-                    className={`cursor-pointer rounded-xl p-3 border transition-all space-y-2 ${
+                    className={`text-left cursor-pointer rounded-xl p-3 border transition-all space-y-2 ${
                       activeLesion?.id === lesion.id
                         ? 'bg-slate-800/80 border-blue-500/50'
                         : 'bg-slate-950/60 border-white/10 hover:border-white/25'
@@ -1116,42 +1161,16 @@ function VirtualCathlabContent() {
                         {lesion.segmentName}
                       </span>
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/15 text-blue-300">
-                        {lesion.treated
-                          ? `${lesion.stentType} ${lesion.stentDiameterMm}×${lesion.stentLengthMm}mm`
-                          : 'Medical'}
+                        {counsellingStage === 'planned' ? 'Possible PCI target' : reportSource === 'record' && lesion.deviceRecorded ? `${lesion.stentType} documented` : 'Illustrative'}
                       </span>
                     </div>
 
-                    {/* Visual Pre vs Post Flow Bars */}
-                    <div className="space-y-1.5">
-                      <div>
-                        <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-                          <span>
-                            Before PCI ({lesion.preStenosisPct}% blocked • TIMI {lesion.preTimiFlow})
-                          </span>
-                          <span className="text-rose-400 font-semibold">{preFlow}% flow</span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                          <div className="h-full bg-rose-500 rounded-full" style={{ width: `${preFlow}%` }} />
-                        </div>
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-                          <span>
-                            After PCI ({lesion.postStenosisPct}% residual • TIMI {lesion.postTimiFlow})
-                          </span>
-                          <span className="text-emerald-400 font-semibold">{postFlow}% flow</span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                          <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${postFlow}%` }} />
-                        </div>
-                      </div>
-                    </div>
-
-                    <p className="text-[11px] text-slate-300 leading-relaxed">{buildPatientExplanation(lesion)}</p>
-                  </div>
-                )
-              })}
+                    <p className="text-[11px] text-slate-300 leading-relaxed">{buildPatientExplanation(lesion, counsellingStage, reportSource === 'record')}</p>
+                    {counsellingStage === 'after' && reportSource === 'record' && (
+                      <p className="text-[10px] text-slate-400">Recorded: {lesion.preStenosisRecorded ? `${lesion.preStenosisPct}% initial narrowing` : 'initial narrowing unavailable'} · {lesion.postStenosisRecorded ? `${lesion.postStenosisPct}% residual narrowing` : 'residual narrowing unavailable'} · {lesion.postTimiRecorded ? `TIMI ${lesion.postTimiFlow}` : 'final TIMI unavailable'}</p>
+                    )}
+                  </button>
+              ))}
             </div>
           </div>
         </div>

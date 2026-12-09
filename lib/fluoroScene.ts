@@ -325,14 +325,31 @@ export function stenosisFactor(t: number, stenosisPct: number): number {
 }
 
 // ─── Contrast transit ────────────────────────────────────────────────────────
-const TIMI_SPEED: Record<Timi, number> = { 3: 4.2, 2: 1.15, 1: 0.3, 0: 0 }
-const TIMI_MAX_DENSITY: Record<Timi, number> = { 3: 1, 2: 0.93, 1: 0.62, 0: 0 }
+/**
+ * Angiographic behaviour beyond a flow-limiting lesion (TIMI grade of the vessel
+ * downstream of it):
+ *  - speed      contrast front velocity (units/s); TIMI 2 is ~3-4x slower (high TIMI frame count)
+ *  - density    peak opacification: contrast is diluted by unopacified blood distal to the lesion
+ *  - caliber    distal vessels are underfilled and look thinner than after reperfusion
+ *  - ramp       how smeared the contrast front is (s): slow flow streams in rather than snapping full
+ *  - reach      TIMI 1: contrast penetrates the lesion but never opacifies the whole distal bed
+ */
+const TIMI_SPEED: Record<Timi, number> = { 3: 4.2, 2: 0.9, 1: 0.3, 0: 0 }
+const TIMI_MAX_DENSITY: Record<Timi, number> = { 3: 1, 2: 0.6, 1: 0.4, 0: 0 }
+const TIMI_CALIBER: Record<Timi, number> = { 3: 1, 2: 0.8, 1: 0.68, 0: 0.6 }
+const TIMI_RAMP: Record<Timi, number> = { 3: 0.2, 2: 0.75, 1: 1.3, 0: 0.2 }
+/** Distance (model units, ~30 mm each) contrast reaches beyond the lesion with TIMI 1 flow. */
+export const TIMI1_REACH = 0.85
 
 export interface FlowField {
   lumen: number[][]
   arrival: number[][]
   maxDensity: number[][]
   haze: number[][]
+  /** contrast fill ramp (s) at each sample */
+  ramp: number[][]
+  /** TIMI grade of the flow at each sample */
+  timi: Timi[][]
 }
 
 export function computeFlow(tree: CoronaryTree, lesionsBySeg: Map<number, LesionDynamic>): FlowField {
@@ -340,19 +357,26 @@ export function computeFlow(tree: CoronaryTree, lesionsBySeg: Map<number, Lesion
   const arrival: number[][] = []
   const maxDensity: number[][] = []
   const haze: number[][] = []
+  const ramp: number[][] = []
   const timiArr: Timi[][] = []
+  // distance travelled since flow became limited (for TIMI 1 penetration)
+  const limitedDist: number[][] = []
 
   tree.branches.forEach((b, bi) => {
     const L = b.isTwig ? undefined : lesionsBySeg.get(b.segmentNumber)
     const parentTimi: Timi = b.parentIdx >= 0 ? timiArr[b.parentIdx][b.parentSample] : 3
     const parentArrival = b.parentIdx >= 0 ? arrival[b.parentIdx][b.parentSample] : 0.04
+    const parentLimited = b.parentIdx >= 0 ? limitedDist[b.parentIdx][b.parentSample] : 0
     const lu: number[] = []
     const ar: number[] = []
     const md: number[] = []
     const hz: number[] = []
+    const rp: number[] = []
     const ti: Timi[] = []
+    const ld: number[] = []
     for (let i = 0; i < b.points.length; i++) {
       const t = b.t[i]
+      const step = i === 0 ? 0 : b.cum[i] - b.cum[i - 1]
       let timi = parentTimi
       let r = b.baseRadius[i]
       let h = 1
@@ -362,24 +386,34 @@ export function computeFlow(tree: CoronaryTree, lesionsBySeg: Map<number, Lesion
         if (L.stenosis >= 99.5 && t >= 0.47) timi = 0
         if (L.lesion.thrombus && L.stenosis > 30) h = 1 - 0.5 * gauss(t, 0.55, 0.05)
       }
+      const limited = timi < 3 ? (i === 0 ? parentLimited : ld[i - 1] + step) : 0
+      // underfilled distal vessel, easing in just beyond the lesion
+      if (timi < 3) r *= lerp(1, TIMI_CALIBER[timi], smoothstep(0, 0.25, limited))
+      let density = TIMI_MAX_DENSITY[timi]
+      if (timi === 1) density *= 1 - smoothstep(TIMI1_REACH * 0.45, TIMI1_REACH, limited)
       ti.push(timi)
+      ld.push(limited)
       lu.push(r)
       hz.push(h)
-      md.push(TIMI_MAX_DENSITY[timi])
+      rp.push(TIMI_RAMP[timi])
+      md.push(density)
+      const blocked = timi === 0 || (timi === 1 && limited > TIMI1_REACH)
       if (i === 0) {
-        ar.push(timi === 0 ? Infinity : parentArrival)
+        ar.push(blocked ? Infinity : parentArrival)
       } else {
         const speed = TIMI_SPEED[timi]
-        ar.push(speed === 0 ? Infinity : ar[i - 1] + (b.cum[i] - b.cum[i - 1]) / speed)
+        ar.push(blocked || speed === 0 ? Infinity : ar[i - 1] + step / speed)
       }
     }
     lumen[bi] = lu
     arrival[bi] = ar
     maxDensity[bi] = md
     haze[bi] = hz
+    ramp[bi] = rp
     timiArr[bi] = ti
+    limitedDist[bi] = ld
   })
-  return { lumen, arrival, maxDensity, haze }
+  return { lumen, arrival, maxDensity, haze, ramp, timi: timiArr }
 }
 
 export interface Injection {
@@ -414,13 +448,17 @@ export function scheduledInjection(
   return null
 }
 
-export function contrastDensity(arrival: number, maxD: number, inj: Injection | null): number {
+/**
+ * Opacification at a point for an injection. `ramp` (s) smears the contrast front
+ * for slow flow; slow-flow territories also clear late ("contrast hang-up").
+ */
+export function contrastDensity(arrival: number, maxD: number, inj: Injection | null, ramp = 0.2): number {
   if (!inj || !Number.isFinite(arrival) || maxD <= 0) return 0
   const t = inj.tSince
   if (t <= arrival) return 0
-  const fill = smoothstep(arrival, arrival + 0.2, t)
+  const fill = smoothstep(arrival, arrival + ramp, t)
   const washStart = inj.duration + arrival * 1.15
-  const wash = 1 - smoothstep(washStart, washStart + 0.75 + arrival * 0.35, t)
+  const wash = 1 - smoothstep(washStart, washStart + 0.75 + arrival * 0.35 + ramp, t)
   return fill * wash * maxD * inj.strength
 }
 
@@ -592,7 +630,7 @@ export function deviceStateAt(
       ...base,
       stent: lesion && hasImplant(lesion) ? { centerS: path.lesionS, lengthS, expansion: 1, deployed: true } : null,
       step: lesion
-        ? `Final angiography — TIMI ${lesion.postTimiFlow} flow, ${lesion.postStenosisPct}% residual`
+        ? `Illustrative final view${lesion.postTimiRecorded ? ` — TIMI ${lesion.postTimiFlow}` : ''}${lesion.postStenosisRecorded ? `, ${lesion.postStenosisPct}% residual` : ''}`
         : 'Final angiography',
     }
   }
@@ -842,10 +880,10 @@ export function buildPciSteps(lesion: VirtualCathLesion | null): PciTeachingStep
     label: 'Angiogram',
     t: at('pre', 0.5),
     clinical: lesion
-      ? `Guide catheter engaged in the ${system === 'right' ? 'RCA' : 'left main'} ostium. Cine angiography shows a ${pre}% stenosis in the ${seg} with TIMI ${lesion.preTimiFlow} flow${lesion.calcification === 'Severe' || lesion.calcification === 'Moderate' ? ` and ${lesion.calcification.toLowerCase()} calcification` : ''}${lesion.thrombus ? ', with thrombus' : ''}.`
+      ? `Illustrative guide catheter in the ${system === 'right' ? 'RCA' : 'left main'} ostium. Modelled ${seg} narrowing${lesion.preStenosisRecorded ? `: ${pre}%` : ''}${lesion.preTimiRecorded ? `, TIMI ${lesion.preTimiFlow}` : ''}. Confirm against the source angiogram.`
       : 'Guide catheter engaged; diagnostic cine angiography.',
     patient: lesion
-      ? `A thin tube sits at the opening of your ${artery}. When dye is injected, the arteries turn dark on the X-ray. See how the ${seg} suddenly becomes thin — that is the blockage (about ${pre}% narrowed) that limits blood flow to your heart muscle.`
+      ? `In this illustration, dye outlines the ${artery}. The ${seg} appears narrow. Your cardiologist can compare this with your actual angiogram.`
       : 'Dye is injected so your heart arteries show up on the X-ray screen.',
   }
   if (!lesion || !lesion.treated) {
@@ -855,8 +893,8 @@ export function buildPciSteps(lesion: VirtualCathLesion | null): PciTeachingStep
         id: 'final',
         label: 'Plan',
         t: at('post', 1),
-        clinical: 'No intervention on this lesion — medical therapy / further evaluation.',
-        patient: 'This narrowing does not need a stent today; it will be treated with medicines and followed up.',
+        clinical: 'The model does not depict intervention on this lesion. Confirm the recorded or planned strategy.',
+        patient: 'This illustration does not show treatment of this narrowing. Ask your cardiologist what is planned or was done.',
       },
     ]
   }
@@ -873,7 +911,7 @@ export function buildPciSteps(lesion: VirtualCathLesion | null): PciTeachingStep
       t: at('wire', 0.34),
       clinical: `0.014″ workhorse guidewire advanced through the guide into the ${lesion.vessel}, steered up to the proximal edge of the ${seg} lesion.`,
       patient:
-        'A guidewire thinner than a hair is passed through the tube into the artery and gently steered up to the blockage. You will not feel it inside the artery.',
+        'A thin guidewire can be passed through the tube into the artery and steered toward the narrowing.',
     },
     {
       id: 'wire-cross',
@@ -896,16 +934,16 @@ export function buildPciSteps(lesion: VirtualCathLesion | null): PciTeachingStep
       id: 'inflate',
       label: 'Inflate',
       t: at('balloon', 0.42),
-      clinical: `Inflation in progress — note the balloon "waist" at the stenosis, which resolves as pressure rises. Transient ST elevation and angina expected during occlusion.`,
+      clinical: 'Illustrative inflation. Balloon expansion and patient response vary; monitor the actual angiogram and ECG.',
       patient:
-        'The balloon is filled with dye and inflated. The pinched "waist" you see is the blockage being pushed open. You may feel brief chest discomfort — that is expected and settles once the balloon is let down.',
+        'The balloon is inflated across the narrowing. Some patients feel chest discomfort during inflation; tell the team if you do.',
     },
     {
       id: 'deploy',
       label: implant ? 'Deploy stent' : 'Full expansion',
       t: at('balloon', 0.66),
       clinical: implant
-        ? `Stent deployed at ${atm} atm; balloon fully expanded with no residual waist.`
+        ? `Illustration of stent deployment at ${atm} atm; confirm actual device and pressure in the report.`
         : `Balloon at ${atm} atm, fully expanded${lesion.stentType === 'DCB' ? '; drug delivered to the vessel wall during the inflation dwell' : ''}.`,
       patient: implant
         ? 'At full pressure the stent springs open and presses the plaque against the artery wall. The stent stays there permanently to keep the artery open.'
@@ -920,10 +958,10 @@ export function buildPciSteps(lesion: VirtualCathLesion | null): PciTeachingStep
     },
     {
       id: 'final',
-      label: 'Flow restored',
+      label: 'Final check',
       t: at('post', 1),
-      clinical: `Final angiography: ${lesion.postStenosisPct}% residual stenosis, TIMI ${lesion.postTimiFlow} flow${implant ? ', stent well apposed' : ''}. Wire removed.`,
-      patient: `Compare with the first picture: the artery is now wide open and dye reaches all the way to the end quickly — normal blood flow to your heart muscle has been restored.`,
+      clinical: `Illustrative final angiogram${lesion.postStenosisRecorded ? `: ${lesion.postStenosisPct}% residual narrowing` : ''}${lesion.postTimiRecorded ? `, TIMI ${lesion.postTimiFlow}` : ''}. Confirm final result and any complications in the source report.`,
+      patient: 'Compare the before and after illustrations. Your cardiologist can show you the actual final angiogram and explain what changed; opening an artery does not by itself show whether heart muscle recovered.',
     },
   ]
 }
